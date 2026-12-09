@@ -16,7 +16,7 @@ class OdooError(Exception):
     """Error genérico de Odoo o de la comunicación con Odoo.
 
     Además del mensaje guarda el código HTTP y el nombre de la excepción de Odoo, para
-    que quién la capture pueda registrarlos en la auditoría.
+    que quien la capture pueda registrarlos en la auditoría.
     """
 
     def __init__(
@@ -38,7 +38,7 @@ class OdooAuthError(OdooError):
 
 
 class OdooPermissionError(OdooError):
-    """El usuario técnico no tiene permiso para la operación (HTTP 403 AccesError)."""
+    """El usuario técnico no tiene permiso para la operación (HTTP 403 AccessError)."""
 
 
 class OdooNotFoundError(OdooError):
@@ -46,7 +46,7 @@ class OdooNotFoundError(OdooError):
 
 
 def error_from_response(status_code: int, body: Any) -> OdooError:
-    """Convierte una respuesta de error de JSON-2 en la excepción tipada que corresponde
+    """Convierte una respuesta de error de JSON-2 en la excepción tipada que corresponde.
 
     ``body`` es el JSON de error de Odoo (``{"name": ..., "message":...}``) o cualquier
     otra cosa si la respuesta no era JSON. La función devuelve la excepción; quien la
@@ -55,9 +55,9 @@ def error_from_response(status_code: int, body: Any) -> OdooError:
     name = str(body.get("name", "")) if isinstance(body, dict) else ""
     message = str(body.get("message", "")) if isinstance(body, dict) else ""
     message = message or f"Odoo respondió HTTP {status_code}"
-    data = {"satus_code": status_code, "odoo_exception": name or None}
+    data = {"status_code": status_code, "odoo_exception": name or None}
 
-    if status_code == 401 or name.endswith("AccesDenied"):
+    if status_code == 401 or name.endswith("AccessDenied"):
         return OdooAuthError(message, **data)
     if status_code == 403:
         return OdooPermissionError(message, **data)
