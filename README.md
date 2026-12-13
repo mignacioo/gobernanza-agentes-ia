@@ -169,3 +169,20 @@ riesgo: `bajo`, `medio` o `alto`. Lo que no está declarado queda **denegado** (
 
 El archivo se valida al iniciar (`src/gateway/policy.py`), y una herramienta que no existe en
 `config/mcp_servers.yaml` produce una advertencia.
+
+### Proveedor del modelo (`src/agent/providers`)
+
+El agente habla con el modelo a través de la interfaz `LLMProvider`. `LLM_PROVIDER=gemini` usa
+`GeminiProvider` (SDK `google-genai`) con `GEMINI_API_KEY` y `GEMINI_MODEL` de `.env`. El modelo
+solo *propone* invocaciones de herramientas: el agente las envía al gateway, que decide.
+
+- Todo lo enviado al modelo queda en `logs/llm_outbound.jsonl`, una línea JSON por solicitud.
+- Ante límite de tasa (429) reintenta con espera exponencial (2 s, 4 s, 8 s) y luego muestra un
+  mensaje claro.
+- Las pruebas unitarias usan `FakeProvider` y no consumen cuota. La prueba contra Gemini real
+  es de integración:
+
+```bash
+uv run pytest -m integration tests/integration/test_gemini_provider_integration.py   # una solicitud a Gemini
+```
+
