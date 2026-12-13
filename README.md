@@ -128,6 +128,17 @@ config/mcp_servers.yaml: configuración inválida
   - servers.crm.tool: campo desconocido
 ```
 
+**Servidor de CRM** (`mcp_servers.crm`): consulta Odoo con el usuario técnico `agente_api`.
+
+| Herramienta | Qué devuelve |
+|---|---|
+| `crm.buscar_clientes(texto, limite=10)` | Empresas por nombre o RUT (con o sin puntos) |
+| `crm.obtener_cliente(cliente_id)` | Detalle, dirección, notas (texto plano) y contactos |
+| `crm.listar_oportunidades(cliente_id, etapa=None)` | Oportunidades activas; etapa `nueva`, `calificada`, `propuesta` o `ganada` |
+
+Cada respuesta incluye `odoo_refs` (por ejemplo `res.partner:12`, `crm.lead:44`) para la
+auditoría.
+
 Cada servidor se construye con `mcp_servers.common.build_server(nombre, funciones)`: recibe
 todas las funciones que implementa y registra solo las listadas en `tools`. Si una herramienta
 declarada no está implementada, el servidor no arranca. Habilitar o deshabilitar una

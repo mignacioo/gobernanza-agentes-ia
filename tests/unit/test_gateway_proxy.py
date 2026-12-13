@@ -14,7 +14,6 @@ from pathlib import Path
 import httpx2
 import mcp_types as types
 import pytest
-from gateway_support import COMMAND, TWO_SERVERS, mcp_client, running_gateway, text, write
 from pydantic import ValidationError
 
 from common.config import load_mcp_servers_config
@@ -22,6 +21,7 @@ from gateway.app import JUSTIFICATION, Gateway
 from gateway.downstream import Downstream
 from gateway.policy import load_policies
 from gateway.settings import GatewaySettings
+from gateway_support import COMMAND, TWO_SERVERS, mcp_client, running_gateway, text, write
 
 AGENT = "agente-prueba"
 

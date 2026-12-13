@@ -64,6 +64,7 @@ select = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]                                # permite importar utilidades compartidas, como tests/gateway_support.py
 addopts = "--strict-markers"                          # error si se usa una marca no registrada (evita typos)
 asyncio_mode = "auto"                                 # las pruebas async corren sin decorarlas una por una 
 asyncio_default_fixture_loop_scope = "function"       # cada prueba async tiene su propio event loop: pruebas aisladas entre sí

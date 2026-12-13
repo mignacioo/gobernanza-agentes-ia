@@ -16,8 +16,7 @@ servers:
       - buscar_clientes
       - obtener_cliente
       - listar_oportunidades
-      - crear_oportunidad
-      - actualizar_oportunidad
+      # crear_oportunidad y actualizar_oportunidad se agregan con su implementación (#36)
 
   facturacion:
     command: ["uv", "run", "python", "-m", "mcp_servers.invoicing"]
