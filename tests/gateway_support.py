@@ -42,6 +42,10 @@ def write(directory: Path, name: str, content: str) -> Path:
     return path
 
 
+def _as_path(tmp_path: Path, name: str, value: str | Path) -> Path:
+    return value if isinstance(value, Path) else write(tmp_path, name, value)
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -49,12 +53,16 @@ def free_port() -> int:
 
 
 @contextmanager
-def running_gateway(tmp_path: Path, mcp_servers: str, policies: str) -> Iterator[str]:
-    """Levanta el gateway con la configuración dada y devuelve su URL base."""
+def running_gateway(tmp_path: Path, mcp_servers: str | Path, policies: str | Path) -> Iterator[str]:
+    """Levanta el gateway y devuelve su URL base.
+
+    ``mcp_servers`` y ``policies`` son el contenido YAML (se escribe en ``tmp_path``) o la
+    ruta de un archivo existente, por ejemplo la configuración versionada en ``config/``.
+    """
     settings = GatewaySettings(
         port=free_port(),
-        mcp_servers_path=write(tmp_path, "mcp_servers.yaml", mcp_servers),
-        policies_path=write(tmp_path, "policies.yaml", policies),
+        mcp_servers_path=_as_path(tmp_path, "mcp_servers.yaml", mcp_servers),
+        policies_path=_as_path(tmp_path, "policies.yaml", policies),
         downstream_timeout=10,
     )
     server = uvicorn.Server(
