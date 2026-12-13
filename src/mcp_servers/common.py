@@ -14,6 +14,7 @@ Uso en un servidor::
     server.run()  # stdio: lo lanza el gateway como subproceso
 """
 
+import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from common.config import (
+    CONFIG_PATH_ENV,
     DEFAULT_MCP_SERVERS_PATH,
     ConfigError,
     check_declared_tools,
@@ -33,7 +35,7 @@ ToolFunction = Callable[..., Any]
 def build_server(
     server_name: str,
     tools: Iterable[ToolFunction],
-    config_path: str | Path = DEFAULT_MCP_SERVERS_PATH,
+    config_path: str | Path | None = None,
 ) -> MCPServer:
     """Crea el servidor ``server_name`` y registra solo las herramientas habilitadas.
 
@@ -41,7 +43,11 @@ def build_server(
       es el de la función (``__name__``).
     - Falla con ``ConfigError`` si la configuración es inválida, si el servidor no aparece en
       ella o si declara una herramienta que el servidor no implementa.
+    - ``config_path``: si no se indica, usa ``MCP_SERVERS_CONFIG`` (la define el gateway) o
+      ``config/mcp_servers.yaml``.
     """
+    if config_path is None:
+        config_path = os.environ.get(CONFIG_PATH_ENV, DEFAULT_MCP_SERVERS_PATH)
     config = load_mcp_servers_config(config_path)
     server_config = config.servers.get(server_name)
     if server_config is None:

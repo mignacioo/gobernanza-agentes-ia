@@ -24,6 +24,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 DEFAULT_MCP_SERVERS_PATH = Path("config/mcp_servers.yaml")
 
+# Variables que el gateway define al lanzar cada servidor MCP como subproceso: la ruta del
+# YAML que está usando y el nombre de la sección del servidor.
+CONFIG_PATH_ENV = "MCP_SERVERS_CONFIG"
+SERVER_NAME_ENV = "MCP_SERVER_NAME"
+
 # Nombres en minúsculas con guion bajo: "crm", "buscar_clientes". Evita espacios, puntos
 # (el punto separa prefijo y herramienta) y caracteres que confundan al agente.
 Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=64)]
