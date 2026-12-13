@@ -12,6 +12,7 @@ PACKAGES = [
     "gateway",
     "panel",
     "agent",
+    "common",
 ]
 
 

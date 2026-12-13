@@ -5,6 +5,7 @@
 # Se ignora el contenido, pero se conserva un .gitkeep para que la carpeta exista
 data/*
 !data/.gitkeep
+!data/registros_prueba.json
 logs/*
 !logs/.gitkeep
 
