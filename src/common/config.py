@@ -50,6 +50,10 @@ ERROR_MESSAGES = {
     "list_type": "debe ser una lista",
     "dict_type": "debe ser un mapa de nombre: valor",
     "too_short": "no puede estar vacío",
+    "enum": "valor no permitido",
+    "literal_error": "valor no permitido",
+    "bool_parsing": "debe ser true o false",
+    "float_parsing": "debe ser un número",
 }
 
 
@@ -124,7 +128,7 @@ def load_mcp_servers_config(path: str | Path = DEFAULT_MCP_SERVERS_PATH) -> McpS
     try:
         return McpServersConfig.model_validate(raw if raw is not None else {})
     except ValidationError as exc:
-        raise ConfigError(_format_errors(path, exc)) from exc
+        raise ConfigError(format_validation_errors(path, exc)) from exc
 
 
 def check_declared_tools(
@@ -142,7 +146,7 @@ def check_declared_tools(
         )
 
 
-def _format_errors(path: Path, exc: ValidationError) -> str:
+def format_validation_errors(path: Path, exc: ValidationError) -> str:
     """Convierte los errores de pydantic en una línea por campo: ``servers.crm.prefix: ...``."""
     lines = [f"{path}: configuración inválida"]
     for error in exc.errors():

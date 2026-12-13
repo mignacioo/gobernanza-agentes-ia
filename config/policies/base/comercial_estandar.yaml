@@ -1,0 +1,11 @@
+# Plantilla: agente comercial. Lee el CRM y registra avances en oportunidades;
+# en facturación solo consulta.
+agents:
+  agente-comercial:
+    tools:
+      crm.buscar_clientes:          {risk: bajo}
+      crm.obtener_cliente:          {risk: bajo}
+      crm.listar_oportunidades:     {risk: bajo}
+      crm.crear_oportunidad:        {risk: medio}
+      crm.actualizar_oportunidad:   {risk: medio}
+      facturacion.consultar_facturas: {risk: bajo}

@@ -1,0 +1,8 @@
+# Plantilla: agente de consulta. Solo lee CRM y facturas; no crea ni modifica nada.
+agents:
+  agente-consulta:
+    tools:
+      crm.buscar_clientes:          {risk: bajo}
+      crm.obtener_cliente:          {risk: bajo}
+      crm.listar_oportunidades:     {risk: bajo}
+      facturacion.consultar_facturas: {risk: bajo}
