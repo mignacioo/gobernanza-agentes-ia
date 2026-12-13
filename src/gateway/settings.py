@@ -6,6 +6,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from common.config import DEFAULT_MCP_SERVERS_PATH
+from gateway.policy import DEFAULT_POLICIES_PATH
 
 # El gateway solo escucha en el equipo local (amenaza GW-06 de docs/amenazas.md).
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
@@ -19,6 +20,7 @@ class GatewaySettings(BaseSettings):
     # Encabezado HTTP con el que el agente se identifica en la conexión MCP.
     agent_id_header: str = "X-Agent-Id"
     mcp_servers_path: Path = DEFAULT_MCP_SERVERS_PATH
+    policies_path: Path = DEFAULT_POLICIES_PATH
     # Segundos máximos de espera para arrancar un servidor y para cada invocación.
     downstream_timeout: float = Field(30.0, gt=0)
 

@@ -140,6 +140,8 @@ class Decision:
     allowed: bool
     risk: Risk
     reason: str
+    # True si se bloqueó solo porque faltó la justificación (el gateway se lo indica al agente).
+    missing_justification: bool = False
 
 
 class PolicyEngine:
@@ -175,7 +177,7 @@ class PolicyEngine:
                 reasons.append(f"sube a {rule.to} por {rule.field}")
 
         if policy.require_justification and not (justification or "").strip():
-            return Decision(False, risk, f"{tool} exige una justificación")
+            return Decision(False, risk, f"{tool} exige una justificación", True)
         return Decision(True, risk, "; ".join(reasons))
 
 
