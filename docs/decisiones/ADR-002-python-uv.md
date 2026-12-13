@@ -14,7 +14,7 @@ y un entorno reproducible en ambos equipos y en la CI.
 
 | Alternativa | Comentario |
 |---|---|
-| **Python** | SDK MCP oficial (`mcp`, con `FastMCP`), SDK de Gemini (`google-genai`), FastAPI, pydantic; el equipo ya lo conoce |
+| **Python** | SDK MCP oficial (`mcp` 2.x, con `MCPServer`, antes `FastMCP`), SDK de Gemini (`google-genai`), FastAPI, pydantic; el equipo ya lo conoce |
 | TypeScript / Node | SDK MCP oficial también disponible, pero el equipo tiene menos experiencia y el ecosistema de Odoo y de datos es más débil |
 | pip + venv / Poetry (gestores) | Más lentos o con más pasos; sin un archivo de bloqueo tan simple de verificar en la CI |
 
