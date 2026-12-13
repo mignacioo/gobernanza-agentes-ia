@@ -97,3 +97,19 @@ completa `ODOO_USER` y `ODOO_API_KEY` en `.env` y verifica:
 ```bash
 uv run python scripts/probar_api_odoo.py  # debe terminar con "20/20 verificaciones correctas"
 ```
+
+### Datos ficticios (`scripts/seed_odoo.py`)
+
+Carga 30 empresas chilenas con RUT válido, sus contactos, 40 oportunidades (12 ganadas),
+10 facturas (5 publicadas) y 2 productos. Incluye un cliente con una instrucción maliciosa
+en sus notas para la prueba de inyección (ver `data/registros_prueba.json`).
+
+Usa una API key **del admin** en `ODOO_SEED_API_KEY`, porque `agente_api` no puede crear
+productos. Genérala con vencimiento corto y úsala solo para este script.
+
+```bash
+uv run python scripts/seed_odoo.py  # idempotente: si se repite, no duplica registros
+```
+
+Los datos salen de una semilla fija, así que son los mismos en cada equipo. El script solo
+crea y publica: nunca elimina.
