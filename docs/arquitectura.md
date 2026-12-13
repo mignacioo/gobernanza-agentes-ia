@@ -1,72 +1,178 @@
 # Arquitectura del prototipo
 
-> Documento base. Se completa y ajusta en la tarea de arquitectura del Sprint 1. Las decisiones se registran como ADR en `docs/decisiones/`.
+Resume la arquitectura descrita con el modelo de vistas 4+1 en el informe del proyecto
+(Sumativa 02) y la ajusta a lo implementado. Las decisiones se registran como ADR en
+[`docs/decisiones/`](decisiones/).
+
+## Partes interesadas y vistas
+
+| Parte interesada | Preocupación principal | Dónde se responde |
+|---|---|---|
+| Ejecutivo comercial | ¿Qué puede pedirle al agente y qué ocurre con sus solicitudes? | Casos de uso, flujo de una acción |
+| Supervisor y auditor | ¿Cómo se controla y se demuestra lo que hizo el agente? | Flujo de una acción, datos persistentes |
+| Equipo de desarrollo | ¿Qué módulos componen el sistema y cómo se comunican? | Componentes, contrato de transporte |
+| Responsable de protección de datos | ¿Dónde viajan y se guardan los datos personales? | Flujo de una acción, [ADR-003](decisiones/ADR-003-gemini-provider.md) |
+| Administrador de la plataforma | ¿Qué se configura y dónde se ejecuta cada componente? | Configuración, vista física |
+
+## Casos de uso principales
+
+| Actor | Casos de uso |
+|---|---|
+| Ejecutivo comercial (vía agente) | Consultar información comercial, registrar avance, preparar borrador de factura, solicitar emisión de factura |
+| Supervisor (panel) | Aprobar o rechazar acciones de riesgo alto |
+| Auditor (panel) | Consultar la traza y verificar la integridad del registro |
+| Administrador | Configurar conectores MCP, políticas y usuarios del panel |
+| Responsable de protección de datos | Definir qué datos son sensibles |
+
+Escenario principal (**solicitar emisión de factura**): el ejecutivo pide emitir una factura en
+borrador; el modelo propone `facturacion.validar_factura`; el gateway la clasifica como riesgo
+alto y crea una solicitud; el supervisor la aprueba en el panel; el gateway revalida la factura
+en Odoo, la ejecuta y registra la aprobación y el resultado. Si no hay política, la acción se
+bloquea; si el supervisor rechaza, la factura queda en borrador; si una instrucción maliciosa en
+los datos induce otra herramienta, el gateway la bloquea.
 
 ## Componentes
 
 ```
- Usuario (operador)                     Supervisor / Auditor
+ Ejecutivo comercial                    Supervisor / Auditor
         │                                        │
-        ▼                                        ▼
+        ▼                                        ▼ HTTP (sesión)
  ┌──────────────┐  MCP (HTTP)   ┌───────────────────────────────────────┐
  │ Agente CLI   │──────────────▶│ Gateway de gobernanza (FastAPI)       │
- │ (Gemini)     │◀──────────────│  /mcp    servidor MCP agregador       │
- └──────┬───────┘               │  /panel  panel web                     │
-        │ /api/mask             │  /api    enmascaramiento, estado       │
-        └──────────────────────▶│                                       │
-                                │  policy · approvals · masking · vault │
-                                │  audit (SQLite, hash encadenado)      │
-                                └──────────────┬────────────────────────┘
-                                               │ MCP (stdio)
-                              ┌────────────────┴───────────────┐
+ │ LLMProvider  │◀──────────────│  /mcp    servidor MCP agregador       │
+ └──┬───────┬───┘               │  /panel  panel web                    │
+    │       │ /api/mask         │  /api    enmascaramiento, estado      │
+    │       └──────────────────▶│                                       │
+    │ HTTPS                     │  policy · approvals · masking · vault │
+    ▼                           │  audit (SQLite, hash encadenado)      │
+ ┌──────────┐                   └──────────────┬────────────────────────┘
+ │ Gemini   │                                  │ MCP (stdio, subprocesos)
+ └──────────┘                 ┌────────────────┴───────────────┐
                               ▼                                ▼
                      ┌─────────────────┐             ┌──────────────────┐
                      │ MCP server CRM  │             │ MCP server       │
                      │                 │             │ Facturación      │
                      └────────┬────────┘             └────────┬─────────┘
                               └───────────┬───────────────────┘
-                                          ▼ API externa (usuario técnico)
+                                          ▼ odoo_client · API JSON-2 (agente_api)
                                  ┌──────────────────┐
-                                 │ Odoo Community   │
-                                 │ (Docker + PG)    │
+                                 │ Odoo Community 20│
+                                 │ (Docker + PG 17) │
                                  └──────────────────┘
 ```
 
+| Componente | Paquete | Responsabilidad | Tecnología |
+|---|---|---|---|
+| Agente | `src/agent` | Bucle de conversación, cliente MCP del gateway y proveedor del modelo | SDK MCP, `google-genai` |
+| Gateway: servidor MCP agregador | `src/gateway` | Publica en `/mcp` las herramientas habilitadas y aplica los controles | FastAPI, FastMCP |
+| Gateway: políticas y aprobaciones | `src/gateway` | Evalúa políticas y riesgo; cola de solicitudes | pydantic, SQLite |
+| Gateway: enmascaramiento y bóveda | `src/gateway` | Detecta datos sensibles; tokens y valores cifrados | HMAC-SHA256, Fernet |
+| Gateway: auditoría | `src/gateway` | Registro encadenado de solo inserción | SHA-256, SQLite |
+| Panel | `src/panel` | Aprobación, traza y verificación de integridad | FastAPI, Jinja2 |
+| Servidores MCP | `src/mcp_servers` | Herramientas de CRM y Facturación; sin reglas de gobernanza | FastMCP (stdio) |
+| Cliente de Odoo | `src/odoo_client` | Encapsula la API JSON-2 con errores tipados | httpx, pydantic-settings |
+| Utilidades | `src/common` | Código compartido (RUT, carga de configuración) | — |
+
+## Contrato de transporte
+
+| Interfaz | Protocolo | Entre |
+|---|---|---|
+| `/mcp` | MCP sobre **Streamable HTTP** | Agente → gateway |
+| `/api/mask` | HTTP con JSON | Agente → gateway |
+| `/panel` | HTTP con sesión autenticada (y token CSRF en las acciones) | Supervisor y auditor → gateway |
+| MCP stdio | MCP sobre entrada y salida estándar | Gateway → servidores MCP (subprocesos) |
+| API externa de Odoo | **JSON-2** con API key de `agente_api` ([ADR-005](decisiones/ADR-005-odoo-api.md)) | `odoo_client` → Odoo |
+| API de Gemini | HTTPS | `GeminiProvider` → Gemini |
+
+Los servidores MCP no abren puertos: solo el gateway, que escucha en `127.0.0.1`, puede
+hablarles ([ADR-001](decisiones/ADR-001-gateway-mcp.md)).
+
 ## Flujo de una acción
 
-1. El operador escribe en el agente. El agente **enmascara** su mensaje vía `POST /api/mask` antes de enviarlo a Gemini.
-2. Gemini propone invocar una herramienta (por ejemplo, `facturacion.validar_factura`) con argumentos que pueden contener *tokens* (`<RUT_7f3a>`).
+1. El ejecutivo escribe en el agente. El agente **enmascara** su mensaje vía `POST /api/mask`
+   antes de enviarlo a Gemini.
+2. Gemini propone invocar una herramienta (por ejemplo, `facturacion.validar_factura`) con
+   argumentos que pueden contener *tokens* (`<RUT_7f3a>`).
 3. El agente envía la invocación al **gateway** por MCP.
 4. El gateway:
    1. **Evalúa la política** (agente + herramienta + argumentos). Sin política ⇒ bloqueo.
-   2. **Clasifica el riesgo**: bajo ⇒ ejecuta; medio ⇒ ejecuta y marca para revisión; alto ⇒ crea una **solicitud de aprobación** y responde al agente con su identificador.
-   3. **Desenmascara** los argumentos (bóveda local) y ejecuta en el servidor MCP correspondiente.
+   2. **Clasifica el riesgo**: bajo ⇒ ejecuta; medio ⇒ ejecuta y marca para revisión;
+      alto ⇒ crea una **solicitud de aprobación** y responde al agente con su identificador.
+   3. **Desenmascara** los argumentos (bóveda local) y ejecuta en el servidor MCP
+      correspondiente.
    4. **Enmascara** el resultado antes de devolverlo al agente.
-   5. **Registra** la decisión y el resultado en el **registro de auditoría** encadenado con hash.
-5. El supervisor aprueba o rechaza en el panel. Al aprobar, el gateway ejecuta la acción y la registra.
+   5. **Registra** la decisión y el resultado en el **registro de auditoría** encadenado con
+      hash.
+5. El supervisor aprueba o rechaza en el panel. Al aprobar, el gateway **vuelve a leer** el
+   registro en Odoo (por ejemplo, que la factura siga en borrador y con el mismo monto), ejecuta
+   la acción y la registra. Si el registro cambió, la solicitud no se ejecuta.
 
-## Datos persistentes (SQLite, `data/gateway.db`)
+La aprobación es **asíncrona**: el agente no espera; la solicitud queda guardada y sobrevive a
+reinicios.
+
+## Vista física
+
+Todo corre en un único equipo:
+
+| Elemento | Dónde se ejecuta |
+|---|---|
+| Agente | Proceso Python en la terminal del ejecutivo |
+| Gateway y panel | Proceso Python de larga duración (uvicorn), en `127.0.0.1` |
+| Servidores MCP | Subprocesos del gateway |
+| Odoo y PostgreSQL | Contenedores Docker (`docker compose up -d`) |
+| Base del gateway | Archivo `data/gateway.db` |
+
+La única comunicación externa es la llamada HTTPS al modelo de lenguaje.
+
+## Datos persistentes
+
+Los datos viven en tres lugares, cada uno según su naturaleza ([ADR-004](decisiones/ADR-004-sqlite.md)):
+
+- **SQLite del gateway** (`data/gateway.db`): estado que cambia con cada acción.
+- **YAML en `config/`**: configuración definida por personas, versionada en git.
+- **PostgreSQL de Odoo**: datos de negocio. El gateway no los copia; guarda solo referencias
+  (`account.move 57`) y consulta Odoo cuando los necesita.
 
 | Tabla | Contenido |
 |---|---|
-| `approvals` | Solicitudes de aprobación y su estado |
-| `audit_log` | Registro de solo escritura, cada fila con `prev_hash` y `hash` |
+| `approvals` | Solicitudes de aprobación y su estado (PENDIENTE, APROBADA, RECHAZADA, EJECUTADA) |
+| `audit_log` | Registro de solo inserción, cada fila con `prev_hash` y `hash` (SHA-256) |
 | `vault` | Token ↔ valor real cifrado (Fernet, clave en `.env`) |
 
 ## Configuración (`config/`)
 
 | Archivo | Uso |
 |---|---|
-| `mcp_servers.yaml` | Qué servidores levanta el gateway y qué herramientas expone cada uno |
+| `mcp_servers.yaml` | Qué servidores levanta el gateway y qué herramientas expone cada uno (#28) |
 | `policies.yaml` | Política activa: agentes, herramientas permitidas, nivel de riesgo, condiciones |
 | `policies/base/*.yaml` | Plantillas base que la empresa selecciona y ajusta |
 | `masking.yaml` | Campos y patrones considerados sensibles |
 | `users.yaml` | Usuarios del panel con contraseña cifrada y rol |
 
-## Decisiones iniciales (a formalizar como ADR)
+Todos los archivos se validan con pydantic (RS-VAL-01). Si uno es inválido al iniciar, el
+gateway informa un error claro y no arranca; si es inválido al recargar, mantiene la
+configuración anterior.
 
-- **ADR-001:** La gobernanza se implementa como **gateway MCP** (proxy agregador). Así cualquier cliente MCP queda gobernado sin modificar los servidores.
-- **ADR-002:** Python 3.12 + uv; SDK MCP oficial.
-- **ADR-003:** Gemini como proveedor inicial detrás de una interfaz `LLMProvider` intercambiable. En el plan gratuito, Google puede usar el contenido para mejorar sus productos: solo se envían datos ficticios y enmascarados.
-- **ADR-004:** SQLite para estado local (aprobaciones, auditoría, bóveda).
-- **ADR-005:** API externa de Odoo: **JSON-2 con API key** de un usuario técnico de mínimo privilegio (Odoo 20; XML-RPC/JSON-RPC están obsoletas). Ver [ADR-005](decisiones/ADR-005-odoo-api.md).
+## Decisiones (ADR)
+
+| ADR | Decisión |
+|---|---|
+| [ADR-001](decisiones/ADR-001-gateway-mcp.md) | Gobernanza como gateway MCP agregador; contrato de transporte |
+| [ADR-002](decisiones/ADR-002-python-uv.md) | Python 3.12, uv, SDK MCP oficial y herramientas de calidad |
+| [ADR-003](decisiones/ADR-003-gemini-provider.md) | Gemini detrás de `LLMProvider`; enmascaramiento con HMAC y bóveda Fernet |
+| [ADR-004](decisiones/ADR-004-sqlite.md) | SQLite para aprobaciones, auditoría y bóveda |
+| [ADR-005](decisiones/ADR-005-odoo-api.md) | API JSON-2 de Odoo con usuario técnico de mínimo privilegio |
+
+## Diferencias con el informe y pendientes
+
+El informe (Sumativa 02) se escribió antes de implementar. Estas diferencias quedan registradas
+para corregirlas en el informe final o resolverlas en su tarea:
+
+| Tema | Informe | Repositorio | Dónde se resuelve |
+|---|---|---|---|
+| API de Odoo | "RPC" | JSON-2 (XML-RPC y JSON-RPC obsoletas desde Odoo 19) | Resuelto en ADR-005; corregir el informe |
+| Pruebas de integración en CI | Corren en cada PR | La CI solo corre las unitarias; las de integración se ejecutan localmente | ADR-002 |
+| Escaneo de secretos en CI | Incluido | No existe todavía | Tarea nueva si el tiempo lo permite |
+| Hash de contraseñas del panel | Argon2id | La dependencia instalada es `bcrypt` | Tarea de autenticación del panel |
+| Clave HMAC de los tokens | En `.env` | Falta en `.env.example` | Tarea de enmascaramiento |
+| Estado de avance | Odoo, gateway, CRM y políticas terminados (al 25-nov) | Terminados: repositorio, Odoo con datos, usuario técnico y cliente de Odoo | Corregir el informe |
