@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
-from gateway_support import TWO_SERVERS, mcp_client, running_gateway, text, write
 
 from common.config import ConfigError, load_mcp_servers_config
 from gateway.app import (
@@ -24,6 +23,7 @@ from gateway.app import (
 from gateway.downstream import Downstream
 from gateway.policy import load_policies
 from gateway.settings import GatewaySettings
+from gateway_support import TWO_SERVERS, mcp_client, running_gateway, text, write
 
 COMERCIAL = "agente-comercial"
 CONSULTA = "agente-consulta"
