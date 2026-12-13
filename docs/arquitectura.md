@@ -2,7 +2,8 @@
 
 Resume la arquitectura descrita con el modelo de vistas 4+1 en el informe del proyecto
 (Sumativa 02) y la ajusta a lo implementado. Las decisiones se registran como ADR en
-[`docs/decisiones/`](decisiones/).
+[`docs/decisiones/`](decisiones/) y las amenazas con sus mitigaciones en el
+[modelo STRIDE](amenazas.md).
 
 ## Partes interesadas y vistas
 
