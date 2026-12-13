@@ -1,0 +1,25 @@
+# Políticas de los agentes: qué herramientas puede usar cada uno y con qué riesgo.
+#
+# - default: deny es obligatorio. Un agente o una herramienta que no aparece aquí (ni en
+#   las plantillas) queda denegado y no se lista (RS-POL-01).
+# - extends: plantillas de config/policies/ que se fusionan en orden. Lo que se declare
+#   abajo las ajusta: reemplaza la política de una herramienta o, con null, la quita.
+# - risk: bajo | medio | alto. El riesgo alto exige aprobación de un supervisor.
+# - escalate_if: sube el riesgo si un argumento cumple la comparación (gt, gte, lt, lte, eq).
+# - require_justification: sin justificación del agente, la invocación se bloquea.
+#
+# El agente se identifica con el encabezado X-Agent-Id (ver README, sección Gateway).
+
+default: deny
+
+extends:
+  - base/comercial_estandar.yaml
+  - base/facturacion_supervisada.yaml
+
+agents:
+  agente-comercial:
+    tools:
+      # Ajuste local: actualizar una oportunidad ganada o perdida es más sensible.
+      crm.actualizar_oportunidad:
+        risk: medio
+        escalate_if: {field: etapa, eq: ganada, to: alto}
