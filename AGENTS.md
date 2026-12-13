@@ -34,7 +34,7 @@ Cualquier cambio que rompa uno de estos puntos debe rechazarse en revisión:
 ## 3. Stack y convenciones
 
 - Python 3.12, gestor de dependencias **uv** (`uv sync`, `uv run`).
-- SDK MCP oficial para Python (`mcp`, con `FastMCP`), FastAPI + Jinja2 para el panel, SQLite para estado, `pydantic` para configuración, `google-genai` para Gemini.
+- SDK MCP oficial para Python (`mcp` 2.x, con `MCPServer`, antes `FastMCP`), FastAPI + Jinja2 para el panel, SQLite para estado, `pydantic` para configuración, `google-genai` para Gemini.
 - Calidad: `ruff` (lint + formato), `pytest` (unitarias en `tests/unit`, integración en `tests/integration` con marca `@pytest.mark.integration`, seguridad en `tests/security`).
 - Tipado estático en funciones públicas. Docstrings breves.
 - **Idioma:** identificadores de código en inglés; documentación, mensajes de commit, issues y textos de interfaz en español. Los nombres de herramientas MCP expuestas al agente van en español (`crm.buscar_clientes`), porque el agente conversa en español.

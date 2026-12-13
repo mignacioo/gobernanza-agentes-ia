@@ -127,3 +127,8 @@ un valor inválido, el arranque se detiene con un mensaje que indica el campo, p
 config/mcp_servers.yaml: configuración inválida
   - servers.crm.tool: campo desconocido
 ```
+
+Cada servidor se construye con `mcp_servers.common.build_server(nombre, funciones)`: recibe
+todas las funciones que implementa y registra solo las listadas en `tools`. Si una herramienta
+declarada no está implementada, el servidor no arranca. Habilitar o deshabilitar una
+herramienta es editar una línea del YAML y reiniciar (el reinicio toma menos de 2 segundos).

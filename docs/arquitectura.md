@@ -65,12 +65,12 @@ los datos induce otra herramienta, el gateway la bloquea.
 | Componente | Paquete | Responsabilidad | Tecnología |
 |---|---|---|---|
 | Agente | `src/agent` | Bucle de conversación, cliente MCP del gateway y proveedor del modelo | SDK MCP, `google-genai` |
-| Gateway: servidor MCP agregador | `src/gateway` | Publica en `/mcp` las herramientas habilitadas y aplica los controles | FastAPI, FastMCP |
+| Gateway: servidor MCP agregador | `src/gateway` | Publica en `/mcp` las herramientas habilitadas y aplica los controles | FastAPI, `MCPServer` del SDK `mcp` |
 | Gateway: políticas y aprobaciones | `src/gateway` | Evalúa políticas y riesgo; cola de solicitudes | pydantic, SQLite |
 | Gateway: enmascaramiento y bóveda | `src/gateway` | Detecta datos sensibles; tokens y valores cifrados | HMAC-SHA256, Fernet |
 | Gateway: auditoría | `src/gateway` | Registro encadenado de solo inserción | SHA-256, SQLite |
 | Panel | `src/panel` | Aprobación, traza y verificación de integridad | FastAPI, Jinja2 |
-| Servidores MCP | `src/mcp_servers` | Herramientas de CRM y Facturación; sin reglas de gobernanza | FastMCP (stdio) |
+| Servidores MCP | `src/mcp_servers` | Herramientas de CRM y Facturación; sin reglas de gobernanza | `MCPServer` (stdio), `mcp_servers.common.build_server` |
 | Cliente de Odoo | `src/odoo_client` | Encapsula la API JSON-2 con errores tipados | httpx, pydantic-settings |
 | Utilidades | `src/common` | Código compartido (RUT, carga de configuración) | — |
 
