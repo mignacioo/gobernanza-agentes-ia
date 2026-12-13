@@ -137,8 +137,15 @@ herramienta es editar una línea del YAML y reiniciar (el reinicio toma menos de
 
 Servidor MCP agregador: lanza cada servidor de `config/mcp_servers.yaml` como subproceso stdio y
 publica sus herramientas con prefijo (`crm.buscar_clientes`) en `http://127.0.0.1:8080/mcp`
-(Streamable HTTP). El agente se identifica con el encabezado `X-Agent-Id`; sin él, las
-invocaciones se rechazan. A cada herramienta se le agrega el parámetro opcional `justificacion`.
+(Streamable HTTP). El agente se identifica con el encabezado `X-Agent-Id`; sin él, no ve
+herramientas y sus invocaciones se rechazan. A cada herramienta se le agrega el parámetro
+opcional `justificacion`.
+
+Cada agente ve solo las herramientas que le permite `config/policies.yaml`, y toda invocación se
+evalúa aunque no se haya listado. Según el riesgo: **bajo** se ejecuta; **medio** se ejecuta y
+el resultado lleva `gobernanza/revision_sugerida` en `_meta`; **alto** no se ejecuta y responde
+que requiere aprobación (el flujo de aprobación llega en #40). Lo no permitido recibe el mismo
+mensaje que una herramienta inexistente, sin detalles de la política.
 
 ```bash
 uv run python -m gateway                   # inicia el gateway en 127.0.0.1:8080
