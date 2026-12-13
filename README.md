@@ -132,3 +132,18 @@ Cada servidor se construye con `mcp_servers.common.build_server(nombre, funcione
 todas las funciones que implementa y registra solo las listadas en `tools`. Si una herramienta
 declarada no está implementada, el servidor no arranca. Habilitar o deshabilitar una
 herramienta es editar una línea del YAML y reiniciar (el reinicio toma menos de 2 segundos).
+
+### Gateway (`uv run python -m gateway`)
+
+Servidor MCP agregador: lanza cada servidor de `config/mcp_servers.yaml` como subproceso stdio y
+publica sus herramientas con prefijo (`crm.buscar_clientes`) en `http://127.0.0.1:8080/mcp`
+(Streamable HTTP). El agente se identifica con el encabezado `X-Agent-Id`; sin él, las
+invocaciones se rechazan. A cada herramienta se le agrega el parámetro opcional `justificacion`.
+
+```bash
+uv run python -m gateway                   # inicia el gateway en 127.0.0.1:8080
+curl -s http://127.0.0.1:8080/health       # estado de cada servidor MCP
+```
+
+Si un servidor no arranca o cae, el gateway sigue funcionando sin sus herramientas y responde
+con un error controlado. La configuración opcional (`GATEWAY_*`) está en `.env.example`.
