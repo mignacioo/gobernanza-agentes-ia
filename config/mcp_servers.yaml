@@ -1,0 +1,28 @@
+# Servidores MCP que lanza el gateway y herramientas que expone cada uno.
+#
+# - Solo servidores propios: "command" debe ejecutar un módulo del paquete mcp_servers
+#   (uv run python -m mcp_servers.<nombre>). Cualquier otro comando se rechaza (RS-MCP-01).
+# - Una herramienta que no está en "tools" no se registra ni se publica (RS-POL-01).
+#   Para deshabilitarla, quítala de la lista y reinicia el gateway.
+# - El agente ve cada herramienta como "<prefix>.<tool>", por ejemplo crm.buscar_clientes.
+# - El archivo se valida al iniciar: un campo desconocido o un valor inválido detiene el
+#   arranque con un mensaje que indica el campo (src/common/config.py).
+
+servers:
+  crm:
+    command: ["uv", "run", "python", "-m", "mcp_servers.crm"]
+    prefix: "crm"
+    tools:
+      - buscar_clientes
+      - obtener_cliente
+      - listar_oportunidades
+      - crear_oportunidad
+      - actualizar_oportunidad
+
+  facturacion:
+    command: ["uv", "run", "python", "-m", "mcp_servers.invoicing"]
+    prefix: "facturacion"
+    tools:
+      - consultar_facturas
+      - crear_borrador_desde_oportunidad
+      - validar_factura

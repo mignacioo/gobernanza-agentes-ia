@@ -113,3 +113,17 @@ uv run python scripts/seed_odoo.py  # idempotente: si se repite, no duplica regi
 
 Los datos salen de una semilla fija, así que son los mismos en cada equipo. El script solo
 crea y publica: nunca elimina.
+
+### Servidores MCP (`config/mcp_servers.yaml`)
+
+Declara qué servidores MCP lanza el gateway y qué herramientas expone cada uno. Para
+deshabilitar una herramienta, quítala de `tools` y reinicia: deja de publicarse sin cambiar
+código. Solo se aceptan servidores propios (`uv run python -m mcp_servers.<módulo>`).
+
+El archivo se valida al iniciar (`src/common/config.py`). Si un campo es desconocido o tiene
+un valor inválido, el arranque se detiene con un mensaje que indica el campo, por ejemplo:
+
+```text
+config/mcp_servers.yaml: configuración inválida
+  - servers.crm.tool: campo desconocido
+```
