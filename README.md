@@ -147,3 +147,18 @@ curl -s http://127.0.0.1:8080/health       # estado de cada servidor MCP
 
 Si un servidor no arranca o cae, el gateway sigue funcionando sin sus herramientas y responde
 con un error controlado. La configuración opcional (`GATEWAY_*`) está en `.env.example`.
+
+### Políticas de los agentes (`config/policies.yaml`)
+
+Define qué herramientas puede usar cada agente (identificado por `X-Agent-Id`) y con qué
+riesgo: `bajo`, `medio` o `alto`. Lo que no está declarado queda **denegado** (`default: deny`).
+
+- `extends` selecciona plantillas de `config/policies/base/` (`solo_lectura`,
+  `comercial_estandar`, `facturacion_supervisada`), que se fusionan en orden. Lo declarado en
+  `agents` las ajusta: reemplaza la política de una herramienta o, con `null`, la quita.
+- `escalate_if` sube el riesgo según un argumento, por ejemplo
+  `{field: monto_total, gt: 5000000, to: alto}`.
+- `require_justification: true` bloquea la invocación si el agente no explica el motivo.
+
+El archivo se valida al iniciar (`src/gateway/policy.py`), y una herramienta que no existe en
+`config/mcp_servers.yaml` produce una advertencia.
