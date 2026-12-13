@@ -68,6 +68,6 @@ addopts = "--strict-markers"                          # error si se usa una marc
 asyncio_mode = "auto"                                 # las pruebas async corren sin decorarlas una por una 
 asyncio_default_fixture_loop_scope = "function"       # cada prueba async tiene su propio event loop: pruebas aisladas entre sí
 markers = [
-    "integration: requiere Odoo levantado (docker compose up -d odoo db)",
+    "integration: requiere servicios externos: Odoo levantado (docker compose up -d odoo db) o GEMINI_API_KEY en .env",
 ]
 
