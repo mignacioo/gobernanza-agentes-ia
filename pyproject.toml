@@ -29,7 +29,7 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 # Los paquetes que viven en src/ (por defecto uv_build esperaría uno solo: gobernanza_agentes_ia)
-module-name = ["odoo_client","mcp_servers","gateway","panel","agent"]
+module-name = ["odoo_client","mcp_servers","gateway","panel","agent","common"]
 
 [dependency-groups]
 dev = [
