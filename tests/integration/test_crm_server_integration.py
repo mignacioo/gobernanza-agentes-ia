@@ -3,9 +3,8 @@
 Requieren Odoo levantado, ``agente_api`` configurado en ``.env`` y los datos ficticios de
 ``scripts/seed_odoo.py``. Se ejecutan con ``uv run pytest -m integration``; la CI las excluye.
 
-Las pruebas de escritura usan una empresa propia (``PRUEBA-INT-CRM``), así no alteran los datos
-ficticios de la carga. ``agente_api`` no puede eliminar, así que las oportunidades que crean se
-archivan al terminar.
+Las pruebas de escritura usan la empresa de pruebas de ``tests/odoo_test_data.py`` y archivan
+las oportunidades que crean.
 """
 
 import json
@@ -20,6 +19,7 @@ from gateway_support import mcp_client, running_gateway
 from mcp_servers.common import build_server
 from mcp_servers.crm.server import create_tools
 from odoo_client import OdooClient, OdooSettings
+from odoo_test_data import ensure_test_company
 
 pytestmark = pytest.mark.integration
 
@@ -164,23 +164,10 @@ async def test_through_gateway_as_commercial_agent(
 
 # --- Escritura (#36) ------------------------------------------------------------------------
 
-TEST_COMPANY_REF = "PRUEBA-INT-CRM"
-
 
 @pytest.fixture(scope="module")
 def test_company(odoo: OdooClient) -> int:
-    """Empresa de pruebas: se busca y, si no existe, se crea (idempotente)."""
-    found = odoo.search_read("res.partner", [["ref", "=", TEST_COMPANY_REF]], ["id"], limit=1)
-    partner_id = (
-        found[0]["id"]
-        if found
-        else odoo.create(
-            "res.partner", {"name": "[PRUEBA] Cliente de pruebas CRM", "ref": TEST_COMPANY_REF}
-        )
-    )
-    # Odoo ignora is_company al crear con agente_api; con write sí queda marcada.
-    odoo.write("res.partner", [partner_id], {"is_company": True})
-    return partner_id
+    return ensure_test_company(odoo)
 
 
 @pytest.fixture

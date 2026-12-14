@@ -32,7 +32,7 @@ def test_repository_config_is_valid() -> None:
     """El archivo versionado en config/ carga sin errores y tiene los dos servidores."""
     config = load_mcp_servers_config(DEFAULT_MCP_SERVERS_PATH)
     assert set(config.servers) == {"crm", "facturacion"}
-    assert "facturacion.validar_factura" in config.servers["facturacion"].qualified_tools()
+    assert "facturacion.consultar_facturas" in config.servers["facturacion"].qualified_tools()
 
 
 def test_valid_config_returns_typed_objects(tmp_path: Path) -> None:

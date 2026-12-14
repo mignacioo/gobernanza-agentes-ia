@@ -27,4 +27,4 @@ servers:
     tools:
       - consultar_facturas
       - crear_borrador_desde_oportunidad
-      - validar_factura
+      # validar_factura se agrega con su implementación (#38)
