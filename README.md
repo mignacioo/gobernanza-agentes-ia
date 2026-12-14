@@ -144,8 +144,9 @@ Cada respuesta incluye `odoo_refs` (por ejemplo `res.partner:12`, `crm.lead:44`,
 actualizar son de riesgo medio, y mover una oportunidad a `ganada` sube a riesgo alto, que
 requiere aprobación. Las pruebas de integración de escritura (CRM y Facturación) usan la
 empresa `PRUEBA-INT-CRM` de `tests/odoo_test_data.py` (con RUT ficticio y giro, para poder
-publicar facturas); archivan las oportunidades y cancelan las facturas que crean. La prueba que
-publica una factura consume un número de folio de la serie ficticia.
+publicar facturas); archivan las oportunidades y cancelan las facturas que crean. La prueba de
+aprobación (`test_approval_flow_integration.py`) publica una factura, así que cada corrida
+consume un número de folio de la serie ficticia.
 
 **Servidor de Facturación** (`mcp_servers.invoicing`):
 
@@ -182,9 +183,9 @@ opcional `justificacion`.
 
 Cada agente ve solo las herramientas que le permite `config/policies.yaml`, y toda invocación se
 evalúa aunque no se haya listado. Según el riesgo: **bajo** se ejecuta; **medio** se ejecuta y
-el resultado lleva `gobernanza/revision_sugerida` en `_meta`; **alto** no se ejecuta y responde
-que requiere aprobación (el flujo de aprobación llega en #40). Lo no permitido recibe el mismo
-mensaje que una herramienta inexistente, sin detalles de la política.
+el resultado lleva `gobernanza/revision_sugerida` en `_meta`; **alto** no se ejecuta: queda
+pendiente de aprobación (ver «Flujo de aprobación»). Lo no permitido recibe el mismo mensaje que
+una herramienta inexistente, sin detalles de la política.
 
 ```bash
 uv run python -m gateway                   # inicia el gateway en 127.0.0.1:8080
@@ -208,8 +209,31 @@ pendiente ─┬─> aprobada ─┬─> ejecutada
 
 Solo se decide sobre una solicitud `pendiente`: no se puede aprobar una rechazada o expirada, ni
 decidir dos veces, aunque el gateway y el CLI de supervisores escriban a la vez. Los argumentos
-se guardan enmascarados. El gateway empieza a crear solicitudes con el flujo de aprobación (#40)
-y los supervisores las resuelven con su CLI (#41).
+se guardan enmascarados.
+
+**Flujo de aprobación** (#40):
+
+1. El agente invoca una acción de riesgo alto (por ejemplo, `facturacion.validar_factura`). El
+   gateway crea la solicitud y responde, sin ejecutar nada:
+   `{"estado": "pendiente_aprobacion", "solicitud_id": "...", "mensaje": "..."}`.
+2. Un supervisor decide por la API interna del gateway (la usará el CLI de la #41):
+
+   ```bash
+   curl -s -X POST http://127.0.0.1:8080/api/approvals/<id>/approve \
+     -H "Content-Type: application/json" -d '{"user": "supervisora", "comment": "OK"}'
+   curl -s -X POST http://127.0.0.1:8080/api/approvals/<id>/reject \
+     -H "Content-Type: application/json" -d '{"user": "supervisora", "comment": "No corresponde"}'
+   ```
+
+   Al aprobar, el gateway ejecuta la invocación original en el servidor MCP y la solicitud
+   queda `ejecutada` (con el resultado) o `fallida` (con el error). Al rechazar, no se ejecuta
+   nada. Responde 404 si la solicitud no existe y 409 si ya no está pendiente.
+3. El agente consulta el estado con la herramienta del gateway
+   `gobernanza.consultar_solicitud(solicitud_id)`, de riesgo bajo, disponible para todo agente
+   con política. Cada agente solo ve sus propias solicitudes.
+
+La API de aprobaciones no tiene autenticación: solo escucha en el equipo local y el agente no
+puede invocarla (solo habla MCP). La autenticación y los roles llegan con el panel (RS-AUT-01).
 
 ### Políticas de los agentes (`config/policies.yaml`)
 
