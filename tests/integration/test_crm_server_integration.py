@@ -290,8 +290,8 @@ async def test_writes_through_gateway_as_commercial_agent(
         assert not result.is_error
         assert result.meta["gobernanza/riesgo"] == "medio"
         assert result.meta["gobernanza/revision_sugerida"] is True
-    assert won.is_error
-    assert "requiere aprobación" in won.content[0].text
+    assert not won.is_error
+    assert json.loads(won.content[0].text)["estado"] == "pendiente_aprobacion"
     assert delete.is_error
     assert delete.content[0].text == "La herramienta crm.eliminar_oportunidad no está disponible."
     [lead] = odoo.read("crm.lead", [lead_id], ["stage_id", "active"])

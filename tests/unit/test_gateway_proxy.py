@@ -18,6 +18,8 @@ from pydantic import ValidationError
 
 from common.config import load_mcp_servers_config
 from gateway.app import JUSTIFICATION, Gateway
+from gateway.approvals import ApprovalQueue
+from gateway.db import connect
 from gateway.downstream import Downstream
 from gateway.policy import load_policies
 from gateway.settings import GatewaySettings
@@ -62,7 +64,13 @@ async def test_client_sees_prefixed_tools_of_both_servers_and_calls_them(gateway
         uno = await client.call_tool("uno.ping", {JUSTIFICATION: "comprobar conexión"})
         dos = await client.call_tool("dos.eco", {"texto": "hola", JUSTIFICATION: "prueba"})
 
-    assert sorted(tools) == ["dos.eco", "uno.eco", "uno.ping", "uno.simular_caida"]
+    assert sorted(tools) == [
+        "dos.eco",
+        "gobernanza.consultar_solicitud",
+        "uno.eco",
+        "uno.ping",
+        "uno.simular_caida",
+    ]
     # Se conserva la descripción y el esquema, y se agrega "justificacion" (opcional).
     eco = tools["dos.eco"]
     assert eco.description == "Devuelve el texto recibido."
@@ -120,7 +128,7 @@ async def open_gateway(tmp_path: Path) -> AsyncIterator[Gateway]:
     path = write(tmp_path, "mcp_servers.yaml", TWO_SERVERS)
     policy = load_policies(write(tmp_path, "policies.yaml", ALL_TOOLS_LOW_RISK))
     async with Downstream(load_mcp_servers_config(path), path, timeout=10) as downstream:
-        yield Gateway(downstream, policy)
+        yield Gateway(downstream, policy, ApprovalQueue(connect(tmp_path / "gateway.db")))
 
 
 @pytest.mark.parametrize(
