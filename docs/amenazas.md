@@ -60,7 +60,7 @@ repositorio, se indica su archivo.
 
 | ID | STRIDE | Amenaza | Mitigación | Requisito | Tarea o historia | Prueba |
 |---|---|---|---|---|---|---|
-| GW-01 | E | Se ejecuta una herramienta sin política explícita | **Denegación por defecto:** sin política, la herramienta no se lista ni se ejecuta, y el bloqueo se registra | RS-POL-01, RS-AUD-01 | #31, #32, #42 | PU-01; prueba de bloqueo de #42 |
+| GW-01 | E | Se ejecuta una herramienta sin política explícita | **Denegación por defecto:** sin política, la herramienta no se lista ni se ejecuta, y el bloqueo se registra | RS-POL-01, RS-AUD-01 | #31, #32, #42 ✅ | PU-01; `tests/security/test_blocked_actions.py` y `test_delete_attempt_is_blocked_and_logged`. El registro es provisional (`logs/gateway_decisions.jsonl`) hasta la traza encadenada (#47) |
 | GW-02 | E | Una acción de riesgo alto (`validar_factura`) se ejecuta sin aprobación | La política la clasifica como alta; el gateway crea la solicitud y responde con su identificador sin ejecutar | RS-RSK-01 | #38, #40, HU04 (#15) | PF-03 |
 | GW-03 | T | La factura cambia en Odoo entre la aprobación y la ejecución (TOCTOU) | **Revalidación antes de ejecutar:** `validar_factura` recibe el `monto_total` que ve el supervisor en la solicitud; al ejecutarse relee la factura en Odoo (estado y total) y, si cambió, no la publica y la solicitud queda `fallida`. No cubre cambios que mantienen el total (cliente, reparto de líneas) | RS-RSK-01 | #40 ✅, #86 ✅ | PI-02; `test_changed_invoice_is_not_posted` (`tests/integration/test_approval_flow_integration.py`) |
 | GW-04 | T | Se reejecuta una solicitud ya ejecutada (doble emisión) | Idempotencia: una solicitud `EJECUTADA` no puede ejecutarse otra vez | RS-RSK-01, RS-AUD-01 | #39, #40 | Prueba unitaria de #39 |
