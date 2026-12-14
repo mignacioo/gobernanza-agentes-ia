@@ -218,3 +218,10 @@ def _iso(moment: datetime) -> str:
 
 def _parse(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value is not None else None
+
+
+if __name__ == "__main__":
+    # ``uv run python -m gateway.approvals list``: el CLI de supervisores (#41).
+    from gateway.approvals_cli import main
+
+    raise SystemExit(main())

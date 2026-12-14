@@ -216,18 +216,24 @@ se guardan enmascarados.
 1. El agente invoca una acción de riesgo alto (por ejemplo, `facturacion.validar_factura`). El
    gateway crea la solicitud y responde, sin ejecutar nada:
    `{"estado": "pendiente_aprobacion", "solicitud_id": "...", "mensaje": "..."}`.
-2. Un supervisor decide por la API interna del gateway (la usará el CLI de la #41):
+2. Un supervisor revisa y decide con el CLI de aprobaciones (#41), con el gateway en ejecución:
 
    ```bash
-   curl -s -X POST http://127.0.0.1:8080/api/approvals/<id>/approve \
-     -H "Content-Type: application/json" -d '{"user": "supervisora", "comment": "OK"}'
-   curl -s -X POST http://127.0.0.1:8080/api/approvals/<id>/reject \
-     -H "Content-Type: application/json" -d '{"user": "supervisora", "comment": "No corresponde"}'
+   uv run python -m gateway.approvals list                  # pendientes (--estado todas: todas)
+   uv run python -m gateway.approvals show 8315a1           # contexto completo; basta un prefijo del id
+   uv run python -m gateway.approvals approve 8315a1 --user "Ana" --comment "OC recibida"
+   uv run python -m gateway.approvals reject 8315a1 --user "Ana" --comment "Falta la OC"
    ```
+
+   `approve` y `reject` muestran la solicitud completa (agente, herramienta, riesgo,
+   justificación y argumentos enmascarados) y piden confirmación (`--yes` la omite). La
+   decisión se aplica **a través del gateway** con su API interna
+   (`POST /api/approvals/<id>/approve` o `.../reject`, cuerpo `{"user", "comment"}`); el CLI
+   nunca habla con Odoo. Si el gateway no está en ejecución, no cambia nada y lo indica.
 
    Al aprobar, el gateway ejecuta la invocación original en el servidor MCP y la solicitud
    queda `ejecutada` (con el resultado) o `fallida` (con el error). Al rechazar, no se ejecuta
-   nada. Responde 404 si la solicitud no existe y 409 si ya no está pendiente.
+   nada. La API responde 404 si la solicitud no existe y 409 si ya no está pendiente.
 3. El agente consulta el estado con la herramienta del gateway
    `gobernanza.consultar_solicitud(solicitud_id)`, de riesgo bajo, disponible para todo agente
    con política. Cada agente solo ve sus propias solicitudes.
