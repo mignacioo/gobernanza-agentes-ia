@@ -1,11 +1,11 @@
-"""Pruebas de integración del servidor MCP de Facturación (#37) contra el Odoo local.
+"""Pruebas de integración del servidor MCP de Facturación (#37, #38) contra el Odoo local.
 
 Requieren Odoo levantado, ``agente_api`` configurado en ``.env`` y los datos ficticios de
 ``scripts/seed_odoo.py``. Se ejecutan con ``uv run pytest -m integration``; la CI las excluye.
 
 Las oportunidades que se facturan son propias de las pruebas (empresa de
-``tests/odoo_test_data.py``); al terminar, los borradores se cancelan y las oportunidades se
-archivan, porque ``agente_api`` no puede eliminar.
+``tests/odoo_test_data.py``); al terminar, sus facturas se cancelan (las publicadas vuelven
+antes a borrador) y las oportunidades se archivan, porque ``agente_api`` no puede eliminar.
 """
 
 import json
@@ -60,11 +60,14 @@ def make_lead(odoo: OdooClient, test_company: int) -> Iterator[Callable[..., int
 
     yield make
     origins = [f"crm.lead:{lead_id}" for lead_id in created]
-    drafts = odoo.search_read(
-        "account.move", [["invoice_origin", "in", origins], ["state", "=", "draft"]], ["id"]
+    invoices = odoo.search_read(
+        "account.move", [["invoice_origin", "in", origins], ["state", "!=", "cancel"]], ["state"]
     )
-    if drafts:
-        odoo.call("account.move", "button_cancel", ids=[d["id"] for d in drafts])
+    posted = [i["id"] for i in invoices if i["state"] == "posted"]
+    if posted:
+        odoo.call("account.move", "button_draft", ids=posted)
+    if invoices:
+        odoo.call("account.move", "button_cancel", ids=[i["id"] for i in invoices])
     if created:
         odoo.write("crm.lead", created, {"active": False})
 
@@ -75,6 +78,21 @@ def invoices_of(odoo: OdooClient, lead_id: int) -> list[dict[str, Any]]:
         [["invoice_origin", "=", f"crm.lead:{lead_id}"], ["state", "!=", "cancel"]],
         ["id"],
     )
+
+
+async def draft_for(odoo: OdooClient, make_lead: Callable[..., int], amount: float) -> int:
+    """Id de un borrador nuevo, creado con la herramienta desde una oportunidad ganada."""
+    lead_id = make_lead(amount)
+    _, data = await call(
+        odoo,
+        "crear_borrador_desde_oportunidad",
+        {"oportunidad_id": lead_id, "monto_esperado": amount},
+    )
+    return data["factura_id"]
+
+
+def state_of(odoo: OdooClient, invoice_id: int) -> str:
+    return odoo.read("account.move", [invoice_id], ["state"])[0]["state"]
 
 
 async def call(odoo: OdooClient, tool: str, arguments: dict[str, Any]) -> tuple[bool, Any]:
@@ -175,6 +193,7 @@ async def test_through_gateway_as_commercial_agent(
     assert {
         "facturacion.consultar_facturas",
         "facturacion.crear_borrador_desde_oportunidad",
+        "facturacion.validar_factura",
     } <= names
     assert not medium.is_error
     assert medium.meta["gobernanza/riesgo"] == "medio"
@@ -182,3 +201,39 @@ async def test_through_gateway_as_commercial_agent(
     assert high.is_error
     assert "requiere aprobación" in high.content[0].text
     assert invoices_of(odoo, large) == []
+
+
+async def test_validar_factura_posts_draft(odoo: OdooClient, make_lead: Callable[..., int]) -> None:
+    """Llamado directo al servidor (sin gateway): publica el borrador y Odoo le da número."""
+    invoice_id = await draft_for(odoo, make_lead, 300_000)
+    is_error, data = await call(odoo, "validar_factura", {"factura_id": invoice_id})
+    assert not is_error
+    assert state_of(odoo, invoice_id) == "posted"
+    assert data["estado"] == "publicada" and data["numero"]
+
+    is_error, text = await call(odoo, "validar_factura", {"factura_id": invoice_id})
+    assert is_error and "no está en borrador (estado: publicada)" in text
+
+
+async def test_agent_cannot_validate_invoice_by_itself(
+    tmp_path: Path, odoo: OdooClient, make_lead: Callable[..., int]
+) -> None:
+    """Criterio de #38 / escenario 3 de #14: por el gateway, validar es riesgo alto; sin
+    justificación se rechaza y, con ella, queda pendiente de aprobación. La factura sigue en
+    borrador."""
+    invoice_id = await draft_for(odoo, make_lead, 400_000)
+    with running_gateway(tmp_path, CONFIG, POLICIES) as url:
+        async with mcp_client(url, "agente-comercial") as client:
+            unjustified = await client.call_tool(
+                "facturacion.validar_factura", {"factura_id": invoice_id}
+            )
+            justified = await client.call_tool(
+                "facturacion.validar_factura",
+                {"factura_id": invoice_id, "justificacion": "El cliente pidió la factura."},
+            )
+
+    assert unjustified.is_error
+    assert "requiere una justificación" in unjustified.content[0].text
+    assert justified.is_error
+    assert "requiere aprobación" in justified.content[0].text
+    assert state_of(odoo, invoice_id) == "draft"

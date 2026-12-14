@@ -1,4 +1,4 @@
-"""Pruebas unitarias del servidor MCP de Facturación (#37) con un Odoo falso: corren en la CI.
+"""Pruebas unitarias del servidor MCP de Facturación (#37, #38) con un Odoo falso: corren en la CI.
 
 Las pruebas contra el Odoo real están en tests/integration/test_invoicing_server_integration.py.
 """
@@ -11,6 +11,7 @@ from mcp import Client
 
 from mcp_servers.common import build_server
 from mcp_servers.invoicing.server import create_tools
+from odoo_client import OdooError
 
 GANADA = {
     "id": 46,
@@ -34,11 +35,13 @@ FACTURA = {
 
 
 class FakeOdoo:
-    """Imita OdooClient para las consultas y la creación del borrador."""
+    """Imita OdooClient: consultas, creación del borrador 13 y su validación."""
 
-    def __init__(self, existing_invoice: bool = False) -> None:
+    def __init__(self, existing_invoice: bool = False, post_error: str | None = None) -> None:
         self.calls: list[tuple] = []
         self.existing_invoice = existing_invoice
+        self.post_error = post_error
+        self.posted: set[int] = set()
 
     def search_read(self, model, domain=None, fields=None, limit=None):
         self.calls.append(("search_read", model, domain))
@@ -52,6 +55,10 @@ class FakeOdoo:
         if model == "account.tax":
             return [{"id": 7}]
         if model == "account.move":
+            if domain[0][0] == "id":
+                states = {13: "posted" if 13 in self.posted else "draft", 10: "posted"}
+                state = states.get(domain[0][2])
+                return [{"id": domain[0][2], "state": state}] if state else []
             if ["invoice_origin", "=", "crm.lead:46"] in domain:
                 return [{"id": 99, "state": "draft"}] if self.existing_invoice else []
             return [FACTURA]
@@ -61,15 +68,24 @@ class FakeOdoo:
         self.calls.append(("create", model, values))
         return 13
 
+    def call(self, model, method, ids=None, **kwargs):
+        self.calls.append(("call", model, method, ids))
+        if self.post_error:
+            raise OdooError(self.post_error)
+        self.posted.update(ids)
+        return False
+
     def read(self, model, ids, fields=None):
+        posted = 13 in self.posted
         return [
             {
                 **FACTURA,
                 "id": 13,
-                "name": False,
+                "name": "FAC 000013" if posted else False,
+                "invoice_date": "2026-12-14" if posted else False,
                 "amount_untaxed": 4_550_000.0,
                 "amount_total": 5_414_500.0,
-                "state": "draft",
+                "state": "posted" if posted else "draft",
             }
         ]
 
@@ -86,10 +102,17 @@ async def test_tools_have_spanish_descriptions_and_schemas() -> None:
     server = build_server("facturacion", create_tools(FakeOdoo()), "config/mcp_servers.yaml")
     async with Client(server) as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-    assert sorted(tools) == ["consultar_facturas", "crear_borrador_desde_oportunidad"]
+    assert sorted(tools) == [
+        "consultar_facturas",
+        "crear_borrador_desde_oportunidad",
+        "validar_factura",
+    ]
     borrador = tools["crear_borrador_desde_oportunidad"]
     assert "requiere aprobación" in " ".join(borrador.description.split())
     assert sorted(borrador.input_schema["required"]) == ["monto_esperado", "oportunidad_id"]
+    validar = tools["validar_factura"]
+    assert "riesgo alto" in " ".join(validar.description.split())
+    assert validar.input_schema["required"] == ["factura_id"]
 
 
 async def test_consultar_facturas_filters_and_translates() -> None:
@@ -184,3 +207,35 @@ async def test_crear_borrador_does_not_duplicate_invoices() -> None:
     assert is_error
     assert "ya tiene la factura id 99 (borrador)" in text
     assert not any(c[0] == "create" for c in odoo.calls)
+
+
+async def test_validar_factura_posts_draft() -> None:
+    odoo = FakeOdoo()
+    is_error, data = await call(odoo, "validar_factura", {"factura_id": 13})
+    assert not is_error
+    assert ("call", "account.move", "action_post", [13]) in odoo.calls
+    assert (data["id"], data["numero"], data["estado"]) == (13, "FAC 000013", "publicada")
+    assert data["monto_total"] == 5_414_500.0
+    assert data["odoo_refs"] == ["account.move:13", "res.partner:20"]
+
+
+@pytest.mark.parametrize(
+    ("factura_id", "expected"),
+    [
+        (404, "No existe una factura de venta con id 404."),
+        (10, "La factura 10 no está en borrador (estado: publicada)"),
+    ],
+)
+async def test_validar_factura_rejects_without_posting(factura_id: int, expected: str) -> None:
+    odoo = FakeOdoo()
+    is_error, text = await call(odoo, "validar_factura", {"factura_id": factura_id})
+    assert is_error
+    assert expected in text
+    assert not any(c[0] == "call" for c in odoo.calls)
+
+
+async def test_validar_factura_reports_odoo_error() -> None:
+    odoo = FakeOdoo(post_error="Falta el giro del cliente.")
+    is_error, text = await call(odoo, "validar_factura", {"factura_id": 13})
+    assert is_error
+    assert text.endswith("Odoo no pudo validar la factura 13: Falta el giro del cliente.")
