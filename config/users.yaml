@@ -1,0 +1,3 @@
+# Usuarios del panel (#50). Generado con scripts/crear_usuario.py: no edites los hashes
+# a mano. Roles: supervisor, auditor, admin. Nunca guardes contraseñas en claro.
+users: {}
