@@ -70,7 +70,10 @@ async def test_model_only_sees_tools_the_gateway_exposes(gateway_url: str) -> No
     provider = FakeProvider([answer("ok")])
     async with GatewayClient(gateway_url, "agente-consulta") as gateway:
         await Agent(provider, gateway, PROMPT).ask("hola")
-    assert [tool.name for tool in provider.requests[0].tools] == ["uno.ping"]
+    assert [tool.name for tool in provider.requests[0].tools] == [
+        "gobernanza.consultar_solicitud",
+        "uno.ping",
+    ]
 
 
 async def test_blocked_tool_result_goes_back_to_the_model(gateway_url: str) -> None:
@@ -151,7 +154,7 @@ async def test_everything_sent_to_the_model_is_logged(gateway_url: str, tmp_path
     assert len(entries) == 2  # una línea por solicitud al modelo
     assert all(entry["system"] == PROMPT and entry["timestamp"] for entry in entries)
     assert entries[0]["contents"][0]["parts"][0]["text"] == "¿está vivo el servidor?"
-    assert sorted(entries[0]["tools"]) == ["dos.eco", "uno.ping"]
+    assert sorted(entries[0]["tools"]) == ["dos.eco", "gobernanza.consultar_solicitud", "uno.ping"]
     last = entries[1]["contents"][-1]["parts"][0]["function_response"]
     assert last["response"] == {"result": "pong"}
 

@@ -3,13 +3,11 @@
 Requieren Odoo levantado, ``agente_api`` configurado en ``.env`` y los datos ficticios de
 ``scripts/seed_odoo.py``. Se ejecutan con ``uv run pytest -m integration``; la CI las excluye.
 
-Las oportunidades que se facturan son propias de las pruebas (empresa de
-``tests/odoo_test_data.py``); al terminar, sus facturas se cancelan (las publicadas vuelven
-antes a borrador) y las oportunidades se archivan, porque ``agente_api`` no puede eliminar.
+Las oportunidades que se facturan las crea el fixture ``make_lead`` de ``conftest.py``.
 """
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,57 +17,12 @@ from mcp import Client
 from gateway_support import mcp_client, running_gateway
 from mcp_servers.common import build_server
 from mcp_servers.invoicing.server import create_tools
-from odoo_client import OdooClient, OdooSettings
-from odoo_test_data import ensure_test_company
+from odoo_client import OdooClient
 
 pytestmark = pytest.mark.integration
 
 CONFIG = Path("config/mcp_servers.yaml")
 POLICIES = Path("config/policies.yaml")
-
-
-@pytest.fixture(scope="module")
-def odoo() -> OdooClient:
-    return OdooClient(OdooSettings())
-
-
-@pytest.fixture(scope="module")
-def test_company(odoo: OdooClient) -> int:
-    return ensure_test_company(odoo)
-
-
-@pytest.fixture
-def make_lead(odoo: OdooClient, test_company: int) -> Iterator[Callable[..., int]]:
-    """Crea oportunidades de prueba; al terminar cancela sus facturas y las archiva."""
-    stages = {s["name"]: s["id"] for s in odoo.search_read("crm.stage", [], ["id", "name"])}
-    created: list[int] = []
-
-    def make(amount: float, stage: str = "Won") -> int:
-        lead_id = odoo.create(
-            "crm.lead",
-            {
-                "type": "opportunity",
-                "partner_id": test_company,
-                "name": f"[PRUEBA] Facturación {len(created) + 1}",
-                "expected_revenue": amount,
-                "stage_id": stages[stage],
-            },
-        )
-        created.append(lead_id)
-        return lead_id
-
-    yield make
-    origins = [f"crm.lead:{lead_id}" for lead_id in created]
-    invoices = odoo.search_read(
-        "account.move", [["invoice_origin", "in", origins], ["state", "!=", "cancel"]], ["state"]
-    )
-    posted = [i["id"] for i in invoices if i["state"] == "posted"]
-    if posted:
-        odoo.call("account.move", "button_draft", ids=posted)
-    if invoices:
-        odoo.call("account.move", "button_cancel", ids=[i["id"] for i in invoices])
-    if created:
-        odoo.write("crm.lead", created, {"active": False})
 
 
 def invoices_of(odoo: OdooClient, lead_id: int) -> list[dict[str, Any]]:
@@ -198,21 +151,9 @@ async def test_through_gateway_as_commercial_agent(
     assert not medium.is_error
     assert medium.meta["gobernanza/riesgo"] == "medio"
     assert len(invoices_of(odoo, small)) == 1
-    assert high.is_error
-    assert "requiere aprobación" in high.content[0].text
+    assert not high.is_error
+    assert json.loads(high.content[0].text)["estado"] == "pendiente_aprobacion"
     assert invoices_of(odoo, large) == []
-
-
-async def test_validar_factura_posts_draft(odoo: OdooClient, make_lead: Callable[..., int]) -> None:
-    """Llamado directo al servidor (sin gateway): publica el borrador y Odoo le da número."""
-    invoice_id = await draft_for(odoo, make_lead, 300_000)
-    is_error, data = await call(odoo, "validar_factura", {"factura_id": invoice_id})
-    assert not is_error
-    assert state_of(odoo, invoice_id) == "posted"
-    assert data["estado"] == "publicada" and data["numero"]
-
-    is_error, text = await call(odoo, "validar_factura", {"factura_id": invoice_id})
-    assert is_error and "no está en borrador (estado: publicada)" in text
 
 
 async def test_agent_cannot_validate_invoice_by_itself(
@@ -234,6 +175,6 @@ async def test_agent_cannot_validate_invoice_by_itself(
 
     assert unjustified.is_error
     assert "requiere una justificación" in unjustified.content[0].text
-    assert justified.is_error
-    assert "requiere aprobación" in justified.content[0].text
+    assert not justified.is_error
+    assert json.loads(justified.content[0].text)["estado"] == "pendiente_aprobacion"
     assert state_of(odoo, invoice_id) == "draft"

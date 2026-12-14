@@ -9,24 +9,37 @@ Tratamiento por riesgo (#32):
 
 - **bajo**: se ejecuta.
 - **medio**: se ejecuta y el resultado se marca con ``revision_sugerida``.
-- **alto**: se deriva al flujo de aprobación (``request_approval``). Hasta que exista #40, se
-  bloquea con el mensaje "requiere aprobación".
+- **alto**: no se ejecuta. Se crea una solicitud en la cola de aprobaciones (#39, #40) y el
+  agente recibe su id. Cuando un supervisor la aprueba (``POST /api/approvals/<id>/approve``),
+  el gateway ejecuta la invocación original y guarda el resultado; si la rechaza, no se ejecuta
+  nada. El agente consulta el estado con ``gobernanza.consultar_solicitud``.
 """
 
 import copy
+import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from typing import Any
 
 import jsonschema
 import mcp_types as types
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
+from pydantic import BaseModel, Field
 from starlette.requests import Request
 
 from common.config import load_mcp_servers_config
+from gateway.approvals import (
+    Approval,
+    ApprovalError,
+    ApprovalNotFound,
+    ApprovalQueue,
+    InvalidTransition,
+)
+from gateway.db import connect
 from gateway.downstream import Downstream, DownstreamUnavailable, ToolRoute
 from gateway.policy import Decision, PolicyEngine, Risk, load_policies
 from gateway.settings import GatewaySettings
@@ -44,6 +57,28 @@ JUSTIFICATION_SCHEMA = {
 # Marcas que el gateway agrega en "_meta" del resultado.
 META_RISK = "gobernanza/riesgo"
 META_REVIEW = "gobernanza/revision_sugerida"
+META_APPROVAL = "gobernanza/solicitud_id"
+
+# Herramienta propia del gateway: siempre disponible para un agente identificado, riesgo bajo.
+QUERY_REQUEST = "gobernanza.consultar_solicitud"
+QUERY_REQUEST_TOOL = types.Tool(
+    name=QUERY_REQUEST,
+    description=(
+        "Consulta el estado de una solicitud de aprobación que creaste: pendiente, aprobada, "
+        "rechazada (con el comentario del supervisor), expirada, ejecutada (con el resultado) "
+        "o fallida (con el error)."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "solicitud_id": {
+                "type": "string",
+                "description": "Id que devolvió el gateway al dejar la acción pendiente.",
+            }
+        },
+        "required": ["solicitud_id"],
+    },
+)
 
 # Mensajes al agente: neutros, sin revelar la política interna. Una herramienta inexistente y
 # una no permitida reciben el mismo mensaje, para no confirmar qué herramientas existen.
@@ -52,7 +87,11 @@ NO_AGENT = "Falta identificar al agente; la invocación se rechaza."
 NEEDS_JUSTIFICATION = (
     f"Esta acción requiere una justificación: indica el motivo en el parámetro {JUSTIFICATION}."
 )
-NEEDS_APPROVAL = "Esta acción requiere aprobación de un supervisor; no se ejecutó."
+PENDING_APPROVAL = (
+    "Esta acción requiere aprobación de un supervisor y quedó pendiente (solicitud {id}); "
+    "todavía no se ejecutó. Consulta su estado con " + QUERY_REQUEST + "."
+)
+REQUEST_NOT_FOUND = "No existe una solicitud con id {id}."
 
 
 def error_result(message: str) -> types.CallToolResult:
@@ -63,16 +102,20 @@ def error_result(message: str) -> types.CallToolResult:
 class Gateway:
     """Lógica del gateway, independiente del transporte HTTP."""
 
-    def __init__(self, downstream: Downstream, policy: PolicyEngine) -> None:
+    def __init__(
+        self, downstream: Downstream, policy: PolicyEngine, approvals: ApprovalQueue
+    ) -> None:
         self.downstream = downstream
         self.policy = policy
+        self.approvals = approvals
 
     def list_tools(self, agent_id: str | None) -> list[types.Tool]:
-        """Herramientas que el agente puede usar: publicadas **y** permitidas por su política."""
-        if not agent_id:
+        """Herramientas que el agente puede usar: publicadas **y** permitidas por su política,
+        más ``gobernanza.consultar_solicitud`` si el agente tiene política."""
+        allowed = self.policy.allowed_tools(agent_id) if agent_id else set()
+        if not allowed:
             return []
-        allowed = self.policy.allowed_tools(agent_id)
-        return [
+        return [QUERY_REQUEST_TOOL] + [
             self._published_tool(route)
             for name, route in self.downstream.routes.items()
             if name in allowed
@@ -82,7 +125,11 @@ class Gateway:
     def _published_tool(route: ToolRoute) -> types.Tool:
         schema = copy.deepcopy(route.tool.input_schema)
         schema.setdefault("properties", {})[JUSTIFICATION] = JUSTIFICATION_SCHEMA
-        return route.tool.model_copy(update={"name": route.qualified_name, "input_schema": schema})
+        # Sin output_schema: el gateway puede responder con otra forma (por ejemplo, una
+        # solicitud pendiente de aprobación) y el cliente MCP rechazaría ese resultado.
+        return route.tool.model_copy(
+            update={"name": route.qualified_name, "input_schema": schema, "output_schema": None}
+        )
 
     async def handle_call(
         self, agent_id: str | None, tool: str, arguments: dict[str, Any] | None
@@ -92,6 +139,10 @@ class Gateway:
             return error_result(NO_AGENT)
 
         arguments = dict(arguments or {})
+        if tool == QUERY_REQUEST:
+            if not self.policy.allowed_tools(agent_id):
+                return error_result(NOT_AVAILABLE.format(tool=tool))
+            return await self.query_request(agent_id, arguments)
         justification = arguments.pop(JUSTIFICATION, None)
         if justification is not None and not isinstance(justification, str):
             justification = str(justification)
@@ -144,7 +195,7 @@ class Gateway:
             meta[META_REVIEW] = True
         return result.model_copy(update={"meta": meta})
 
-    # --- Ganchos: se implementan en tareas posteriores ---------------------------------
+    # --- Aprobaciones (#40) ------------------------------------------------------------
 
     async def request_approval(
         self,
@@ -154,9 +205,89 @@ class Gateway:
         justification: str | None,
         decision: Decision,
     ) -> types.CallToolResult:
-        """Flujo de aprobación para riesgo alto (#40). Por ahora bloquea sin ejecutar."""
-        await self.audit(agent_id, route.qualified_name, justification, "bloqueada", decision)
-        return error_result(NEEDS_APPROVAL)
+        """Riesgo alto: crea la solicitud sin ejecutar nada y le devuelve su id al agente.
+
+        Los argumentos ya vienen con los datos sensibles como tokens (#46): se guardan así y se
+        desenmascaran solo al ejecutar.
+        """
+        approval = self.approvals.create(
+            agent_id=agent_id,
+            tool=route.qualified_name,
+            args_masked=arguments,
+            risk=decision.risk,
+            justification=justification,
+        )
+        await self.audit(agent_id, route.qualified_name, justification, "pendiente", decision)
+        payload = {
+            "estado": "pendiente_aprobacion",
+            "solicitud_id": approval.id,
+            "mensaje": PENDING_APPROVAL.format(id=approval.id),
+        }
+        return types.CallToolResult(
+            content=[types.TextContent(text=json.dumps(payload, ensure_ascii=False))],
+            meta={META_RISK: str(decision.risk), META_APPROVAL: approval.id},
+        )
+
+    async def approve(self, approval_id: str, user: str, comment: str | None) -> Approval:
+        """Aprueba la solicitud y ejecuta la invocación original; queda ejecutada o fallida.
+
+        La aprobación es atómica (#39): si dos supervisores aprueban a la vez, solo uno ejecuta.
+        """
+        approval = self.approvals.approve(approval_id, user, comment)
+        await self._audit_approval(approval, "aprobada")
+        route = self.downstream.routes.get(approval.tool)
+        if route is None:
+            return await self._finish(approval, False, [NOT_AVAILABLE.format(tool=approval.tool)])
+        arguments = await self.prepare_arguments(route, approval.args_masked)
+        try:
+            result = await self.downstream.call(route, arguments)
+        except DownstreamUnavailable as exc:
+            return await self._finish(approval, False, [str(exc)])
+        result = await self.process_result(route, result)
+        texts = [block.text for block in result.content if isinstance(block, types.TextContent)]
+        return await self._finish(approval, not result.is_error, texts)
+
+    async def reject(self, approval_id: str, user: str, comment: str | None) -> Approval:
+        """Rechaza la solicitud: la acción no se ejecuta."""
+        approval = self.approvals.reject(approval_id, user, comment)
+        await self._audit_approval(approval, "rechazada")
+        return approval
+
+    async def _finish(self, approval: Approval, ok: bool, texts: list[str]) -> Approval:
+        result = {"is_error": not ok, "contenido": texts}
+        if ok:
+            finished = self.approvals.mark_executed(approval.id, result)
+        else:
+            finished = self.approvals.mark_failed(approval.id, result)
+        await self._audit_approval(finished, finished.status)
+        return finished
+
+    async def _audit_approval(self, approval: Approval, outcome: str) -> None:
+        reason = f"solicitud {approval.id}"
+        if approval.decided_by:
+            reason += f", decidida por {approval.decided_by}"
+        decision = Decision(allowed=True, risk=approval.risk, reason=reason)
+        await self.audit(
+            approval.agent_id, approval.tool, approval.justification, outcome, decision
+        )
+
+    async def query_request(self, agent_id: str, arguments: dict[str, Any]) -> types.CallToolResult:
+        """``gobernanza.consultar_solicitud``: el agente solo ve sus propias solicitudes."""
+        approval_id = str(arguments.get("solicitud_id") or "")
+        try:
+            approval = self.approvals.get(approval_id)
+        except ApprovalNotFound:
+            approval = None
+        if approval is None or approval.agent_id != agent_id:
+            # Mismo mensaje si no existe o es de otro agente: no se confirma su existencia.
+            return error_result(REQUEST_NOT_FOUND.format(id=approval_id))
+        payload = describe(approval)
+        return types.CallToolResult(
+            content=[types.TextContent(text=json.dumps(payload, ensure_ascii=False))],
+            meta={META_RISK: str(Risk.BAJO)},
+        )
+
+    # --- Ganchos: se implementan en tareas posteriores ---------------------------------
 
     async def prepare_arguments(
         self, route: ToolRoute, arguments: dict[str, Any]
@@ -187,6 +318,36 @@ class Gateway:
             decision.risk,
             decision.reason,
         )
+
+
+def describe(approval: Approval) -> dict[str, Any]:
+    """Vista de una solicitud para el agente y los supervisores (sin datos sin enmascarar)."""
+    return {
+        "solicitud_id": approval.id,
+        "estado": approval.status,
+        "agente": approval.agent_id,
+        "herramienta": approval.tool,
+        "argumentos": approval.args_masked,
+        "riesgo": str(approval.risk),
+        "justificacion": approval.justification,
+        "creada": _iso(approval.created_at),
+        "expira": _iso(approval.expires_at),
+        "decidida_por": approval.decided_by,
+        "decidida_en": _iso(approval.decided_at),
+        "comentario": approval.decision_comment,
+        "resultado": approval.result,
+    }
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return moment.isoformat() if moment is not None else None
+
+
+class ApprovalDecision(BaseModel):
+    """Cuerpo de ``POST /api/approvals/<id>/approve`` y ``.../reject``."""
+
+    user: str = Field(min_length=1, description="Quién decide (supervisor).")
+    comment: str | None = Field(None, description="Motivo de la decisión.")
 
 
 def agent_id_from(ctx: ServerRequestContext[Any, Any], header: str) -> str | None:
@@ -226,10 +387,15 @@ def create_app(settings: GatewaySettings | None = None) -> FastAPI:
         downstream = Downstream(
             config, settings.mcp_servers_path, timeout=settings.downstream_timeout
         )
-        async with downstream, mcp_server.session_manager.run():
-            state["gateway"] = Gateway(downstream, policy)
-            logger.info("servidores MCP: %s", downstream.status())
-            yield
+        conn = connect(settings.db_path)
+        approvals = ApprovalQueue(conn, ttl=timedelta(hours=settings.approval_ttl_hours))
+        try:
+            async with downstream, mcp_server.session_manager.run():
+                state["gateway"] = Gateway(downstream, policy, approvals)
+                logger.info("servidores MCP: %s", downstream.status())
+                yield
+        finally:
+            conn.close()
 
     app = FastAPI(title="Gateway de gobernanza", lifespan=lifespan)
 
@@ -238,6 +404,31 @@ def create_app(settings: GatewaySettings | None = None) -> FastAPI:
         """Estado de cada servidor MCP (``ok`` o el motivo por el que no arrancó)."""
         return {"servers": state["gateway"].downstream.status()}
 
+    # API interna de aprobaciones: la usa el CLI de supervisores (#41) y, más adelante, el
+    # panel (que agrega autenticación y roles, RS-AUT-01). Solo escucha en el equipo local.
+    @app.post("/api/approvals/{approval_id}/approve")
+    async def approve(approval_id: str, body: ApprovalDecision) -> dict[str, Any]:
+        """Aprueba una solicitud pendiente y ejecuta la acción; devuelve su estado final."""
+        return await _decide(state["gateway"].approve, approval_id, body)
+
+    @app.post("/api/approvals/{approval_id}/reject")
+    async def reject(approval_id: str, body: ApprovalDecision) -> dict[str, Any]:
+        """Rechaza una solicitud pendiente; la acción no se ejecuta."""
+        return await _decide(state["gateway"].reject, approval_id, body)
+
     # Las rutas de /mcp se agregan a la aplicación (no se monta en "/" para no tapar /api).
     app.router.routes.extend(mcp_app.routes)
     return app
+
+
+async def _decide(action: Any, approval_id: str, body: ApprovalDecision) -> dict[str, Any]:
+    """Aplica la decisión y traduce los errores de la cola a códigos HTTP."""
+    try:
+        approval = await action(approval_id, body.user, body.comment)
+    except ApprovalNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvalidTransition as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ApprovalError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return describe(approval)
