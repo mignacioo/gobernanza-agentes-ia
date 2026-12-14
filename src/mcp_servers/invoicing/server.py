@@ -1,4 +1,4 @@
-"""Servidor MCP de Facturación: consulta, borradores desde oportunidades (#37) y validación (#38).
+"""Servidor MCP de Facturación: consultas, borradores (#37) y validación (#38, #86).
 
 Lo lanza el gateway como subproceso stdio (``python -m mcp_servers.invoicing``) y solo expone
 las herramientas declaradas en ``config/mcp_servers.yaml``. El riesgo y las aprobaciones los
@@ -160,16 +160,27 @@ def create_tools(client: OdooClient) -> list[Callable[..., dict[str, Any]]]:
         factura_id: Annotated[
             int, Field(ge=1, description="Id de la factura en borrador, de consultar_facturas.")
         ],
+        monto_total: Annotated[
+            float,
+            Field(
+                gt=0,
+                description=(
+                    "Monto total de la factura en CLP (con IVA), tal como lo informó "
+                    "consultar_facturas. Se verifica contra Odoo al validar."
+                ),
+            ),
+        ],
     ) -> dict[str, Any]:
         """Valida (publica) una factura en borrador: Odoo le asigna número y queda emitida.
 
         Es una acción de riesgo alto: requiere justificación y la aprobación de un supervisor
-        antes de ejecutarse. Solo valida facturas en borrador.
+        antes de ejecutarse. Solo valida facturas en borrador y cuyo total sigue siendo el
+        indicado: si la factura cambió desde que se pidió la validación, no la publica.
         """
         found = client.search_read(
             "account.move",
             [["id", "=", factura_id], ["move_type", "=", "out_invoice"]],
-            ["id", "state"],
+            ["id", "state", "amount_total"],
             limit=1,
         )
         if not found:
@@ -179,6 +190,15 @@ def create_tools(client: OdooClient) -> list[Callable[..., dict[str, Any]]]:
             raise ToolError(
                 f"La factura {factura_id} no está en borrador (estado: {state}); "
                 "solo se validan borradores. No se cambió nada."
+            )
+        # Revalidación al ejecutar (amenaza GW-03): el supervisor aprobó este monto; si la
+        # factura cambió mientras esperaba la aprobación, no se publica.
+        if abs(found[0]["amount_total"] - monto_total) > AMOUNT_TOLERANCE:
+            raise ToolError(
+                f"El monto indicado ({monto_total:,.0f}) no coincide con el total actual de la "
+                f"factura {factura_id} ({found[0]['amount_total']:,.0f}): la factura cambió "
+                "o el monto es incorrecto. No se publicó; vuelve a consultarla y pide una "
+                "nueva validación."
             )
         try:
             client.call("account.move", "action_post", ids=[factura_id])
