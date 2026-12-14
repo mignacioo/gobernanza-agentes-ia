@@ -6,6 +6,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from common.config import DEFAULT_MCP_SERVERS_PATH
+from gateway.db import DEFAULT_DB_PATH
 from gateway.policy import DEFAULT_POLICIES_PATH
 
 # El gateway solo escucha en el equipo local (amenaza GW-06 de docs/amenazas.md).
@@ -23,6 +24,10 @@ class GatewaySettings(BaseSettings):
     policies_path: Path = DEFAULT_POLICIES_PATH
     # Segundos máximos de espera para arrancar un servidor y para cada invocación.
     downstream_timeout: float = Field(30.0, gt=0)
+    # Base SQLite con la cola de aprobaciones (ADR-004); git ignora data/.
+    db_path: Path = DEFAULT_DB_PATH
+    # Horas que tiene un supervisor para decidir antes de que la solicitud expire.
+    approval_ttl_hours: float = Field(24.0, gt=0)
 
     @field_validator("host")
     @classmethod
