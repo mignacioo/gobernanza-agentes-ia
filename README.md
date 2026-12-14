@@ -142,8 +142,24 @@ config/mcp_servers.yaml: configuración inválida
 Cada respuesta incluye `odoo_refs` (por ejemplo `res.partner:12`, `crm.lead:44`,
 `mail.message:700`) para la auditoría. Con la política de `agente-comercial`, crear y
 actualizar son de riesgo medio, y mover una oportunidad a `ganada` sube a riesgo alto, que
-requiere aprobación. Las pruebas de integración de escritura usan una empresa propia
-(`PRUEBA-INT-CRM`) y archivan lo que crean.
+requiere aprobación. Las pruebas de integración de escritura (CRM y Facturación) usan la
+empresa `PRUEBA-INT-CRM` de `tests/odoo_test_data.py`; archivan las oportunidades y cancelan los
+borradores que crean.
+
+**Servidor de Facturación** (`mcp_servers.invoicing`):
+
+| Herramienta | Qué hace |
+|---|---|
+| `facturacion.consultar_facturas(cliente_id=None, estado=None, limite=20)` | Facturas de venta con número, montos, estado (`borrador`, `publicada`, `cancelada`) y estado de pago |
+| `facturacion.crear_borrador_desde_oportunidad(oportunidad_id, monto_esperado)` | Borrador para el cliente de una oportunidad **ganada**, con una línea por su monto más IVA 19 % |
+
+- Si la oportunidad no está ganada, si ya tiene factura o si `monto_esperado` no coincide con
+  Odoo, no crea nada y explica el motivo.
+- `monto_esperado` es obligatorio porque la política lo usa para el riesgo: hasta 5.000.000 CLP
+  es medio y, sobre ese monto, alto (requiere aprobación). Como el servidor lo verifica contra
+  la oportunidad, el agente no puede declarar un monto menor para evitar la aprobación.
+- La factura guarda `crm.lead:<id>` en su origen (`invoice_origin`).
+- Publicar o validar la factura es `validar_factura` (#38), que siempre es de riesgo alto.
 
 Cada servidor se construye con `mcp_servers.common.build_server(nombre, funciones)`: recibe
 todas las funciones que implementa y registra solo las listadas en `tools`. Si una herramienta
