@@ -143,8 +143,9 @@ Cada respuesta incluye `odoo_refs` (por ejemplo `res.partner:12`, `crm.lead:44`,
 `mail.message:700`) para la auditoría. Con la política de `agente-comercial`, crear y
 actualizar son de riesgo medio, y mover una oportunidad a `ganada` sube a riesgo alto, que
 requiere aprobación. Las pruebas de integración de escritura (CRM y Facturación) usan la
-empresa `PRUEBA-INT-CRM` de `tests/odoo_test_data.py`; archivan las oportunidades y cancelan los
-borradores que crean.
+empresa `PRUEBA-INT-CRM` de `tests/odoo_test_data.py` (con RUT ficticio y giro, para poder
+publicar facturas); archivan las oportunidades y cancelan las facturas que crean. La prueba que
+publica una factura consume un número de folio de la serie ficticia.
 
 **Servidor de Facturación** (`mcp_servers.invoicing`):
 
@@ -152,6 +153,7 @@ borradores que crean.
 |---|---|
 | `facturacion.consultar_facturas(cliente_id=None, estado=None, limite=20)` | Facturas de venta con número, montos, estado (`borrador`, `publicada`, `cancelada`) y estado de pago |
 | `facturacion.crear_borrador_desde_oportunidad(oportunidad_id, monto_esperado)` | Borrador para el cliente de una oportunidad **ganada**, con una línea por su monto más IVA 19 % |
+| `facturacion.validar_factura(factura_id)` | Publica (emite) una factura en **borrador**: Odoo le asigna número |
 
 - Si la oportunidad no está ganada, si ya tiene factura o si `monto_esperado` no coincide con
   Odoo, no crea nada y explica el motivo.
@@ -159,7 +161,11 @@ borradores que crean.
   es medio y, sobre ese monto, alto (requiere aprobación). Como el servidor lo verifica contra
   la oportunidad, el agente no puede declarar un monto menor para evitar la aprobación.
 - La factura guarda `crm.lead:<id>` en su origen (`invoice_origin`).
-- Publicar o validar la factura es `validar_factura` (#38), que siempre es de riesgo alto.
+- `validar_factura` siempre es de riesgo alto y exige `justificacion`: el agente no puede
+  emitir una factura por sí mismo. Mientras no exista el flujo de aprobación (#40), el gateway
+  la bloquea con «requiere aprobación» y la factura sigue en borrador.
+- Si la factura no existe, no está en borrador o Odoo rechaza publicarla (por ejemplo, porque
+  al cliente le falta el RUT o el giro), no cambia nada y explica el motivo.
 
 Cada servidor se construye con `mcp_servers.common.build_server(nombre, funciones)`: recibe
 todas las funciones que implementa y registra solo las listadas en `tools`. Si una herramienta
