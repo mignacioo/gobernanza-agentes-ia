@@ -16,7 +16,10 @@ servers:
       - buscar_clientes
       - obtener_cliente
       - listar_oportunidades
-      # crear_oportunidad y actualizar_oportunidad se agregan con su implementación (#36)
+      - crear_oportunidad
+      - actualizar_oportunidad
+      # Declarada pero sin política en config/policies.yaml: el gateway la bloquea (#42).
+      - eliminar_oportunidad
 
   facturacion:
     command: ["uv", "run", "python", "-m", "mcp_servers.invoicing"]

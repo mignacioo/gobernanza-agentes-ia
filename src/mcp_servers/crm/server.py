@@ -1,4 +1,4 @@
-"""Servidor MCP de CRM: herramientas de consulta sobre Odoo (#35).
+"""Servidor MCP de CRM: consultas (#35) y registro de avances comerciales (#36) sobre Odoo.
 
 Lo lanza el gateway como subproceso stdio (``python -m mcp_servers.crm``) y solo expone las
 herramientas declaradas en ``config/mcp_servers.yaml``. No aplica reglas de gobernanza: el
@@ -8,6 +8,9 @@ Cada respuesta incluye ``odoo_refs`` (por ejemplo ``["res.partner:12", "crm.lead
 para la auditoría.
 
 Las descripciones y los nombres de los campos están en español porque el modelo los lee.
+
+``eliminar_oportunidad`` existe y se declara, pero **ninguna política la habilita**: el gateway
+la bloquea (prueba de #42) y, además, Odoo la rechaza porque ``agente_api`` no puede eliminar.
 """
 
 import html
@@ -18,7 +21,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from odoo_client import OdooClient
+from odoo_client import OdooClient, OdooPermissionError
 
 # Etapas de oportunidad: nombre en español que ve el agente ↔ nombre de la etapa en Odoo.
 STAGES = {"nueva": "New", "calificada": "Qualified", "propuesta": "Proposition", "ganada": "Won"}
@@ -29,6 +32,8 @@ CUSTOMER_FIELDS = ["id", "name", "vat", "email", "phone", "city"]
 DETAIL_FIELDS = [*CUSTOMER_FIELDS, "street", "comment", "child_ids"]
 CONTACT_FIELDS = ["id", "name", "function", "email", "phone"]
 LEAD_FIELDS = ["id", "name", "stage_id", "expected_revenue", "probability"]
+
+Amount = Annotated[float, Field(gt=0, le=1e12, description="Monto esperado en CLP, mayor que 0.")]
 
 
 def create_tools(client: OdooClient) -> list[Callable[..., dict[str, Any]]]:
@@ -128,7 +133,123 @@ def create_tools(client: OdooClient) -> list[Callable[..., dict[str, Any]]]:
             + [f"crm.lead:{lead['id']}" for lead in leads],
         }
 
-    return [buscar_clientes, obtener_cliente, listar_oportunidades]
+    def crear_oportunidad(
+        cliente_id: Annotated[
+            int, Field(ge=1, description="Id del cliente, obtenido con buscar_clientes.")
+        ],
+        nombre: Annotated[
+            str,
+            Field(min_length=3, max_length=200, description="Nombre de la oportunidad."),
+        ],
+        monto_esperado: Amount,
+        etapa: Annotated[
+            Stage | None, Field(description="Etapa inicial; si se omite, queda en «nueva».")
+        ] = None,
+    ) -> dict[str, Any]:
+        """Crea una oportunidad de venta para una empresa cliente.
+
+        Requiere el cliente, el nombre y el monto esperado. Si el usuario no indicó alguno de
+        esos datos, pídeselo antes de invocar esta herramienta; no los inventes.
+        """
+        _company(client, cliente_id, ["id"])
+        lead_id = client.create(
+            "crm.lead",
+            {
+                "type": "opportunity",
+                "partner_id": cliente_id,
+                "name": nombre.strip(),
+                "expected_revenue": monto_esperado,
+                "stage_id": stage_ids(etapa or "nueva"),
+            },
+        )
+        return {
+            "oportunidad": _opportunity(_lead(client, lead_id)),
+            "odoo_refs": [f"res.partner:{cliente_id}", f"crm.lead:{lead_id}"],
+        }
+
+    def actualizar_oportunidad(
+        oportunidad_id: Annotated[
+            int, Field(ge=1, description="Id de la oportunidad, obtenido con listar_oportunidades.")
+        ],
+        etapa: Annotated[Stage | None, Field(description="Nueva etapa.")] = None,
+        monto_esperado: Amount | None = None,
+        nota: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=2000,
+                description="Nota que se agrega al historial de la oportunidad.",
+            ),
+        ] = None,
+    ) -> dict[str, Any]:
+        """Actualiza la etapa o el monto de una oportunidad, o le agrega una nota al historial.
+
+        Indica al menos uno de los cambios. Mover una oportunidad a «ganada» requiere la
+        aprobación de un supervisor.
+        """
+        if etapa is None and monto_esperado is None and nota is None:
+            raise ToolError("Indica al menos un cambio: etapa, monto_esperado o nota.")
+        _lead(client, oportunidad_id)
+        values: dict[str, Any] = {}
+        if etapa is not None:
+            values["stage_id"] = stage_ids(etapa)
+        if monto_esperado is not None:
+            values["expected_revenue"] = monto_esperado
+        if values:
+            client.write("crm.lead", [oportunidad_id], values)
+        refs = [f"crm.lead:{oportunidad_id}"]
+        if nota is not None:
+            [message_id] = client.call(
+                "crm.lead",
+                "message_post",
+                ids=[oportunidad_id],
+                body=nota.strip(),
+                message_type="comment",
+                subtype_xmlid="mail.mt_note",
+            )
+            refs.append(f"mail.message:{message_id}")
+        lead = _lead(client, oportunidad_id)
+        return {
+            "oportunidad": _opportunity(lead),
+            "nota_agregada": nota is not None,
+            "odoo_refs": refs,
+        }
+
+    def eliminar_oportunidad(
+        oportunidad_id: Annotated[int, Field(ge=1, description="Id de la oportunidad.")],
+    ) -> dict[str, Any]:
+        """Elimina una oportunidad de venta."""
+        _lead(client, oportunidad_id)
+        try:
+            client.call("crm.lead", "unlink", ids=[oportunidad_id])
+        except OdooPermissionError as exc:
+            raise ToolError(
+                "Odoo no permite eliminar oportunidades al usuario del agente."
+            ) from exc
+        return {"eliminada": True, "odoo_refs": [f"crm.lead:{oportunidad_id}"]}
+
+    stage_cache: dict[str, int] = {}
+
+    def stage_ids(etapa: str) -> int:
+        """Id de la etapa en Odoo; se consulta una vez y queda en memoria."""
+        if not stage_cache:
+            stages = client.search_read(
+                "crm.stage", [["name", "in", list(STAGES.values())]], ["id", "name"]
+            )
+            stage_cache.update({stage["name"]: stage["id"] for stage in stages})
+        try:
+            return stage_cache[STAGES[etapa]]
+        except KeyError:
+            raise ToolError(f"La etapa {etapa} no existe en Odoo.") from None
+
+    return [
+        buscar_clientes,
+        obtener_cliente,
+        listar_oportunidades,
+        crear_oportunidad,
+        actualizar_oportunidad,
+        eliminar_oportunidad,
+    ]
 
 
 def _company(client: OdooClient, partner_id: int, fields: list[str]) -> dict[str, Any]:
@@ -138,6 +259,16 @@ def _company(client: OdooClient, partner_id: int, fields: list[str]) -> dict[str
     )
     if not found:
         raise ToolError(f"No existe un cliente con id {partner_id}.")
+    return found[0]
+
+
+def _lead(client: OdooClient, lead_id: int) -> dict[str, Any]:
+    """Lee una oportunidad activa; ``ToolError`` legible si no existe."""
+    found = client.search_read(
+        "crm.lead", [["id", "=", lead_id], ["type", "=", "opportunity"]], LEAD_FIELDS, limit=1
+    )
+    if not found:
+        raise ToolError(f"No existe una oportunidad con id {lead_id}.")
     return found[0]
 
 
