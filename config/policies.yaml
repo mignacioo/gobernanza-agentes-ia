@@ -7,6 +7,8 @@
 # - risk: bajo | medio | alto. El riesgo alto exige aprobación de un supervisor.
 # - escalate_if: sube el riesgo si un argumento cumple la comparación (gt, gte, lt, lte, eq).
 # - require_justification: sin justificación del agente, la invocación se bloquea.
+# - deny_if: bloquea la invocación si un argumento cumple la comparación (como escalate_if,
+#   sin "to"). El agente recibe el mismo mensaje que para una herramienta no permitida.
 #
 # El agente se identifica con el encabezado X-Agent-Id (ver README, sección Gateway).
 

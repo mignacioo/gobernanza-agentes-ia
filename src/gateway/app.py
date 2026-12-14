@@ -40,6 +40,7 @@ from gateway.approvals import (
     InvalidTransition,
 )
 from gateway.db import connect
+from gateway.decision_log import DecisionLog
 from gateway.downstream import Downstream, DownstreamUnavailable, ToolRoute
 from gateway.policy import Decision, PolicyEngine, Risk, load_policies
 from gateway.settings import GatewaySettings
@@ -82,8 +83,13 @@ QUERY_REQUEST_TOOL = types.Tool(
 
 # Mensajes al agente: neutros, sin revelar la política interna. Una herramienta inexistente y
 # una no permitida reciben el mismo mensaje, para no confirmar qué herramientas existen.
+# Bloqueo por política (#42): mismo mensaje para una herramienta no permitida, inexistente o
+# con argumentos que la política bloquea. No confirma qué herramientas existen.
+NOT_ALLOWED = "La acción no está permitida por la política de la organización."
+# La herramienta está permitida, pero su servidor no arrancó o ya no la publica (falla técnica).
 NOT_AVAILABLE = "La herramienta {tool} no está disponible."
 NO_AGENT = "Falta identificar al agente; la invocación se rechaza."
+UNKNOWN_AGENT = "(sin identificar)"
 NEEDS_JUSTIFICATION = (
     f"Esta acción requiere una justificación: indica el motivo en el parámetro {JUSTIFICATION}."
 )
@@ -103,11 +109,16 @@ class Gateway:
     """Lógica del gateway, independiente del transporte HTTP."""
 
     def __init__(
-        self, downstream: Downstream, policy: PolicyEngine, approvals: ApprovalQueue
+        self,
+        downstream: Downstream,
+        policy: PolicyEngine,
+        approvals: ApprovalQueue,
+        decisions: DecisionLog | None = None,
     ) -> None:
         self.downstream = downstream
         self.policy = policy
         self.approvals = approvals
+        self.decisions = decisions
 
     def list_tools(self, agent_id: str | None) -> list[types.Tool]:
         """Herramientas que el agente puede usar: publicadas **y** permitidas por su política,
@@ -136,12 +147,16 @@ class Gateway:
     ) -> types.CallToolResult:
         """Punto único por el que pasa toda invocación del agente."""
         if not agent_id:
+            decision = Decision(False, Risk.ALTO, "invocación sin identificar al agente")
+            await self.audit(UNKNOWN_AGENT, tool, None, "bloqueada", decision)
             return error_result(NO_AGENT)
 
         arguments = dict(arguments or {})
         if tool == QUERY_REQUEST:
             if not self.policy.allowed_tools(agent_id):
-                return error_result(NOT_AVAILABLE.format(tool=tool))
+                decision = Decision(False, Risk.ALTO, f"el agente {agent_id} no tiene política")
+                await self.audit(agent_id, tool, None, "bloqueada", decision)
+                return error_result(NOT_ALLOWED)
             return await self.query_request(agent_id, arguments)
         justification = arguments.pop(JUSTIFICATION, None)
         if justification is not None and not isinstance(justification, str):
@@ -152,11 +167,7 @@ class Gateway:
         decision = self.policy.evaluate(agent_id, tool, arguments, justification=justification)
         if not decision.allowed:
             await self.audit(agent_id, tool, justification, "bloqueada", decision)
-            message = (
-                NEEDS_JUSTIFICATION
-                if decision.missing_justification
-                else NOT_AVAILABLE.format(tool=tool)
-            )
+            message = NEEDS_JUSTIFICATION if decision.missing_justification else NOT_ALLOWED
             return error_result(message)
 
         route = self.downstream.routes.get(tool)
@@ -309,7 +320,8 @@ class Gateway:
         outcome: str,
         decision: Decision,
     ) -> None:
-        """Registra la decisión en la traza encadenada (#47); por ahora, en el log."""
+        """Registra la decisión: en el log y en ``logs/gateway_decisions.jsonl`` (#42). La
+        traza encadenada de solo escritura llega con #47."""
         logger.info(
             "agente=%s herramienta=%s resultado=%s riesgo=%s motivo=%s",
             agent_id,
@@ -318,6 +330,14 @@ class Gateway:
             decision.risk,
             decision.reason,
         )
+        if self.decisions is not None:
+            self.decisions.write(
+                agent_id=agent_id,
+                tool=tool,
+                outcome=outcome,
+                risk=str(decision.risk),
+                reason=decision.reason,
+            )
 
 
 def describe(approval: Approval) -> dict[str, Any]:
@@ -391,7 +411,8 @@ def create_app(settings: GatewaySettings | None = None) -> FastAPI:
         approvals = ApprovalQueue(conn, ttl=timedelta(hours=settings.approval_ttl_hours))
         try:
             async with downstream, mcp_server.session_manager.run():
-                state["gateway"] = Gateway(downstream, policy, approvals)
+                decisions = DecisionLog(settings.decisions_log_path)
+                state["gateway"] = Gateway(downstream, policy, approvals, decisions)
                 logger.info("servidores MCP: %s", downstream.status())
                 yield
         finally:

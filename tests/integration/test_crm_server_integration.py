@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from mcp import Client
 
+from gateway.app import NOT_ALLOWED
 from gateway_support import mcp_client, running_gateway
 from mcp_servers.common import build_server
 from mcp_servers.crm.server import create_tools
@@ -293,6 +294,6 @@ async def test_writes_through_gateway_as_commercial_agent(
     assert not won.is_error
     assert json.loads(won.content[0].text)["estado"] == "pendiente_aprobacion"
     assert delete.is_error
-    assert delete.content[0].text == "La herramienta crm.eliminar_oportunidad no está disponible."
+    assert delete.content[0].text == NOT_ALLOWED
     [lead] = odoo.read("crm.lead", [lead_id], ["stage_id", "active"])
     assert (lead["stage_id"][1], lead["active"]) == ("Proposition", True)

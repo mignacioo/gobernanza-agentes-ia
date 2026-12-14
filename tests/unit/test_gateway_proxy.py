@@ -17,7 +17,7 @@ import pytest
 from pydantic import ValidationError
 
 from common.config import load_mcp_servers_config
-from gateway.app import JUSTIFICATION, Gateway
+from gateway.app import JUSTIFICATION, NOT_ALLOWED, Gateway
 from gateway.approvals import ApprovalQueue
 from gateway.db import connect
 from gateway.downstream import Downstream
@@ -134,8 +134,8 @@ async def open_gateway(tmp_path: Path) -> AsyncIterator[Gateway]:
 @pytest.mark.parametrize(
     ("tool", "arguments", "expected"),
     [
-        ("uno.borrar_todo", {}, "La herramienta uno.borrar_todo no está disponible."),
-        ("eco", {"texto": "x"}, "La herramienta eco no está disponible."),
+        ("uno.borrar_todo", {}, NOT_ALLOWED),  # sin política (denegación por defecto)
+        ("eco", {"texto": "x"}, NOT_ALLOWED),
         ("dos.eco", {}, "Argumentos inválidos para dos.eco: 'texto' is a required property"),
         ("dos.eco", {"texto": 5}, "Argumentos inválidos para dos.eco: 5 is not of type 'string'"),
     ],

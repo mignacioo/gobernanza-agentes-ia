@@ -8,6 +8,8 @@ Las políticas se declaran en ``config/policies.yaml`` y se validan con pydantic
   (nunca lo baja). El riesgo alto exigirá aprobación humana (#40).
 - **Justificación:** con ``require_justification: true``, una invocación sin justificación se
   bloquea.
+- **Condiciones de bloqueo:** ``deny_if`` bloquea la invocación si un argumento cumple la
+  condición (misma sintaxis que ``escalate_if``, sin ``to``).
 - **Plantillas:** ``extends`` fusiona, en orden, plantillas de ``config/policies/`` con el
   mismo formato; el archivo local las ajusta. Una herramienta con valor ``null`` en el
   archivo local quita la que venía de la plantilla.
@@ -60,17 +62,16 @@ class Risk(StrEnum):
 
 
 def _as_list(value: Any) -> Any:
-    """Permite escribir ``escalate_if`` como una regla o como lista de reglas."""
+    """Permite escribir ``escalate_if`` o ``deny_if`` como una regla o como lista de reglas."""
     return [value] if isinstance(value, dict) else value
 
 
-class EscalateIf(BaseModel):
-    """Sube el riesgo a ``to`` si el argumento ``field`` cumple la comparación."""
+class Condition(BaseModel):
+    """Comparación sobre el argumento ``field``: exactamente una de gt, gte, lt, lte o eq."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     field: Annotated[str, Field(min_length=1)]
-    to: Risk
     gt: float | None = None
     gte: float | None = None
     lt: float | None = None
@@ -88,7 +89,7 @@ class EscalateIf(BaseModel):
         """``True`` si la regla aplica. Si el campo no viene, no aplica.
 
         Si viene con un tipo que no se puede comparar (por ejemplo, texto en vez de número),
-        se considera que **aplica**: ante la duda se sube el riesgo.
+        se considera que **aplica**: ante la duda se sube el riesgo o se bloquea.
         """
         if self.field not in arguments:
             return False
@@ -106,6 +107,16 @@ class EscalateIf(BaseModel):
         return self.lte is not None and value <= self.lte
 
 
+class EscalateIf(Condition):
+    """Sube el riesgo a ``to`` si el argumento ``field`` cumple la comparación."""
+
+    to: Risk
+
+
+class DenyIf(Condition):
+    """Bloquea la invocación si el argumento ``field`` cumple la comparación."""
+
+
 class ToolPolicy(BaseModel):
     """Política de una herramienta para un agente."""
 
@@ -116,6 +127,7 @@ class ToolPolicy(BaseModel):
     escalate_if: Annotated[list[EscalateIf], BeforeValidator(_as_list)] = Field(
         default_factory=list
     )
+    deny_if: Annotated[list[DenyIf], BeforeValidator(_as_list)] = Field(default_factory=list)
 
 
 class AgentPolicy(BaseModel):
@@ -169,6 +181,10 @@ class PolicyEngine:
         policy = tools.get(tool)
         if policy is None:
             return Decision(False, Risk.ALTO, f"{tool} no está permitida para {agent_id}")
+
+        for rule in policy.deny_if:
+            if rule.matches(args or {}):
+                return Decision(False, policy.risk, f"{tool}: {rule.field} bloqueado por deny_if")
 
         risk, reasons = policy.risk, [f"riesgo {policy.risk} por política"]
         for rule in policy.escalate_if:

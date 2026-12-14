@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from common.config import DEFAULT_MCP_SERVERS_PATH
 from gateway.db import DEFAULT_DB_PATH
+from gateway.decision_log import DEFAULT_DECISIONS_LOG
 from gateway.policy import DEFAULT_POLICIES_PATH
 
 # El gateway solo escucha en el equipo local (amenaza GW-06 de docs/amenazas.md).
@@ -28,6 +29,8 @@ class GatewaySettings(BaseSettings):
     db_path: Path = DEFAULT_DB_PATH
     # Horas que tiene un supervisor para decidir antes de que la solicitud expire.
     approval_ttl_hours: float = Field(24.0, gt=0)
+    # Registro JSON de cada decisión (permitida, bloqueada, pendiente...); git ignora logs/.
+    decisions_log_path: Path = DEFAULT_DECISIONS_LOG
 
     @field_validator("host")
     @classmethod

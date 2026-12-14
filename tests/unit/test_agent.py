@@ -20,6 +20,7 @@ from agent.providers import LLMResponse, OutboundLog, ToolCall, ToolResultMessag
 from agent.providers.fake import FakeProvider
 from agent.providers.gemini import GeminiProvider, GeminiSettings
 from agent.settings import AgentSettings
+from gateway.app import NOT_ALLOWED
 from gateway_support import TWO_SERVERS, free_port, running_gateway
 
 POLICIES = """
@@ -83,7 +84,7 @@ async def test_blocked_tool_result_goes_back_to_the_model(gateway_url: str) -> N
         reply = await Agent(provider, gateway, PROMPT).ask("repite x")
     assert reply.executions[0].outcome.is_error
     result = provider.requests[1].messages[-1]
-    assert (result.is_error, result.content) == (True, "La herramienta dos.eco no está disponible.")
+    assert (result.is_error, result.content) == (True, NOT_ALLOWED)
     assert reply.text == "No tengo permiso."
 
 

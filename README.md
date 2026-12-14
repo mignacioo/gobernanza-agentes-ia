@@ -255,6 +255,25 @@ riesgo: `bajo`, `medio` o `alto`. Lo que no está declarado queda **denegado** (
 - `escalate_if` sube el riesgo según un argumento, por ejemplo
   `{field: monto_total, gt: 5000000, to: alto}`.
 - `require_justification: true` bloquea la invocación si el agente no explica el motivo.
+- `deny_if` bloquea la invocación si un argumento cumple la condición (misma sintaxis que
+  `escalate_if`, sin `to`), por ejemplo `{field: monto_esperado, gt: 1000000000}`. Si el valor
+  no se puede comparar (texto en vez de número), también bloquea.
+
+**Bloqueo y registro (#42).** Una herramienta sin política (aunque exista, como
+`crm.eliminar_oportunidad`), una inexistente o una invocación vetada por `deny_if` reciben la
+misma respuesta: «La acción no está permitida por la política de la organización.». Así el
+agente no puede sondear qué herramientas hay ni qué condición lo bloqueó. Sin justificación,
+la respuesta pide una.
+
+Cada decisión del gateway (`permitida`, `bloqueada`, `pendiente`, `aprobada`, `rechazada`,
+`ejecutada`, `fallida`) se agrega como una línea JSON a `logs/gateway_decisions.jsonl`
+(`GATEWAY_DECISIONS_LOG_PATH`) con fecha, agente, herramienta, resultado, riesgo y motivo. No
+guarda argumentos ni justificaciones. Es un registro provisional: la traza encadenada de solo
+escritura llega con #47.
+
+```bash
+grep '"bloqueada"' logs/gateway_decisions.jsonl   # intentos bloqueados
+```
 
 El archivo se valida al iniciar (`src/gateway/policy.py`), y una herramienta que no existe en
 `config/mcp_servers.yaml` produce una advertencia.
