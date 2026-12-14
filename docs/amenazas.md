@@ -94,7 +94,7 @@ repositorio, se indica su archivo.
 
 | ID | STRIDE | Amenaza | Mitigación | Requisito | Tarea o historia | Prueba |
 |---|---|---|---|---|---|---|
-| PA-01 | S | Acceso con credenciales robadas o adivinadas | Contraseñas con hash lento (Argon2id según el informe; ver la diferencia con `bcrypt` en [arquitectura](arquitectura.md#diferencias-con-el-informe-y-pendientes)), bloqueo tras 5 intentos, sesión de 15 minutos | RS-AUT-01 | #50 | Prueba de bloqueo por intentos en #50 |
+| PA-01 | S | Acceso con credenciales robadas o adivinadas | Contraseñas con hash lento (Argon2id según el informe; ver la diferencia con `bcrypt` en [arquitectura](arquitectura.md#diferencias-con-el-informe-y-pendientes)), bloqueo de 15 minutos tras 5 intentos, sesión que expira tras 30 minutos de inactividad (`PANEL_SESSION_MINUTES`) | RS-AUT-01 | #50 | `test_bloqueo_tras_5_intentos_fallidos` (#50) |
 | PA-02 | E | Un auditor aprueba solicitudes (rol sin permiso) | Roles verificados en el servidor en cada ruta (RS-AUT-01) | RS-AUT-01 | #50, #51 | PS-04 |
 | PA-03 | E | Un supervisor aprueba su propia solicitud | Separación de funciones: se rechaza si `solicitado_por` es el mismo usuario | RS-AUT-01, RS-RSK-01 | #40, #51 | PS-05 |
 | PA-04 | T | CSRF: un sitio externo hace que el navegador del supervisor apruebe | Token CSRF en `POST /panel/aprobaciones/{id}/resolver`; cookies `SameSite` | RS-AUT-01 | #50, #51 | Prueba sin token CSRF → rechazo, en #51 |
