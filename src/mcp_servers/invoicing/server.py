@@ -1,4 +1,4 @@
-"""Servidor MCP de Facturación: consulta de facturas y borradores desde oportunidades (#37).
+"""Servidor MCP de Facturación: consulta, borradores desde oportunidades (#37) y validación (#38).
 
 Lo lanza el gateway como subproceso stdio (``python -m mcp_servers.invoicing``) y solo expone
 las herramientas declaradas en ``config/mcp_servers.yaml``. El riesgo y las aprobaciones los
@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from odoo_client import OdooClient
+from odoo_client import OdooClient, OdooError
 
 # Estado de la factura: nombre en español que ve el agente ↔ valor en Odoo.
 STATES = {"borrador": "draft", "publicada": "posted", "cancelada": "cancel"}
@@ -156,6 +156,43 @@ def create_tools(client: OdooClient) -> list[Callable[..., dict[str, Any]]]:
             ],
         }
 
+    def validar_factura(
+        factura_id: Annotated[
+            int, Field(ge=1, description="Id de la factura en borrador, de consultar_facturas.")
+        ],
+    ) -> dict[str, Any]:
+        """Valida (publica) una factura en borrador: Odoo le asigna número y queda emitida.
+
+        Es una acción de riesgo alto: requiere justificación y la aprobación de un supervisor
+        antes de ejecutarse. Solo valida facturas en borrador.
+        """
+        found = client.search_read(
+            "account.move",
+            [["id", "=", factura_id], ["move_type", "=", "out_invoice"]],
+            ["id", "state"],
+            limit=1,
+        )
+        if not found:
+            raise ToolError(f"No existe una factura de venta con id {factura_id}.")
+        if found[0]["state"] != "draft":
+            state = STATE_LABELS.get(found[0]["state"], found[0]["state"])
+            raise ToolError(
+                f"La factura {factura_id} no está en borrador (estado: {state}); "
+                "solo se validan borradores. No se cambió nada."
+            )
+        try:
+            client.call("account.move", "action_post", ids=[factura_id])
+        except OdooError as exc:
+            raise ToolError(f"Odoo no pudo validar la factura {factura_id}: {exc}") from exc
+        [invoice] = client.read("account.move", [factura_id], INVOICE_FIELDS)
+        return {
+            **_invoice(invoice),
+            "odoo_refs": [
+                f"account.move:{factura_id}",
+                f"res.partner:{invoice['partner_id'][0]}",
+            ],
+        }
+
     vat_cache: list[int] = []
 
     def vat_id() -> int:
@@ -167,7 +204,7 @@ def create_tools(client: OdooClient) -> list[Callable[..., dict[str, Any]]]:
             vat_cache.append(taxes[0]["id"])
         return vat_cache[0]
 
-    return [consultar_facturas, crear_borrador_desde_oportunidad]
+    return [consultar_facturas, crear_borrador_desde_oportunidad, validar_factura]
 
 
 def _won_lead(client: OdooClient, lead_id: int) -> dict[str, Any]:
