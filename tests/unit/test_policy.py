@@ -231,9 +231,14 @@ def test_unknown_tools_produce_a_warning(tmp_path: Path, caplog: pytest.LogCaptu
 # --- Archivos versionados ---------------------------------------------------------------
 
 
+# Herramientas con política pero aún sin implementar: se declaran en mcp_servers.yaml en #38.
+# Al cerrar #38, este conjunto debe quedar vacío.
+PENDING_TOOLS = {"facturacion.validar_factura"}
+
+
 def known_tools() -> set[str]:
     servers = load_mcp_servers_config().servers.values()
-    return {tool for server in servers for tool in server.qualified_tools()}
+    return {tool for server in servers for tool in server.qualified_tools()} | PENDING_TOOLS
 
 
 def test_repository_policies_are_valid_and_match_mcp_servers(
@@ -262,6 +267,19 @@ def test_base_templates_are_valid(tmp_path: Path, template: str) -> None:
     tools = set().union(*(engine.allowed_tools(a) for a in ("agente-comercial", "agente-consulta")))
     assert tools
     assert tools <= known_tools()
+
+
+@pytest.mark.parametrize(("amount", "risk"), [(5_000_000, Risk.MEDIO), (5_000_001, Risk.ALTO)])
+def test_repository_invoice_draft_escalates_on_declared_amount(amount: int, risk: Risk) -> None:
+    """La plantilla de facturación sube a riesgo alto por monto_esperado, el argumento que
+    recibe crear_borrador_desde_oportunidad (el servidor lo verifica contra Odoo)."""
+    engine = load_policies("config/policies.yaml", known_tools())
+    decision = engine.evaluate(
+        "agente-comercial",
+        "facturacion.crear_borrador_desde_oportunidad",
+        {"oportunidad_id": 46, "monto_esperado": amount},
+    )
+    assert (decision.allowed, decision.risk) == (True, risk)
 
 
 def test_evaluation_takes_less_than_one_second(engine: PolicyEngine) -> None:

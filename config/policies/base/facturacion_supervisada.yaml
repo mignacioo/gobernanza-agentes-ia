@@ -1,5 +1,6 @@
 # Plantilla: facturación con supervisión humana. Preparar un borrador es riesgo medio
-# (alto si el monto supera 5.000.000 CLP); validar una factura es siempre riesgo alto,
+# (alto si el monto neto de la oportunidad supera 5.000.000 CLP; el servidor verifica que el
+# monto_esperado declarado coincida con Odoo); validar una factura es siempre riesgo alto,
 # exige justificación y pasa por aprobación de un supervisor.
 agents:
   agente-comercial:
@@ -7,7 +8,7 @@ agents:
       facturacion.consultar_facturas: {risk: bajo}
       facturacion.crear_borrador_desde_oportunidad:
         risk: medio
-        escalate_if: {field: monto_total, gt: 5000000, to: alto}
+        escalate_if: {field: monto_esperado, gt: 5000000, to: alto}
       facturacion.validar_factura:
         risk: alto
         require_justification: true
