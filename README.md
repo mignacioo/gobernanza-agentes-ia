@@ -135,9 +135,15 @@ config/mcp_servers.yaml: configuración inválida
 | `crm.buscar_clientes(texto, limite=10)` | Empresas por nombre o RUT (con o sin puntos) |
 | `crm.obtener_cliente(cliente_id)` | Detalle, dirección, notas (texto plano) y contactos |
 | `crm.listar_oportunidades(cliente_id, etapa=None)` | Oportunidades activas; etapa `nueva`, `calificada`, `propuesta` o `ganada` |
+| `crm.crear_oportunidad(cliente_id, nombre, monto_esperado, etapa=None)` | Crea una oportunidad (por defecto en `nueva`); el monto debe ser mayor que 0 |
+| `crm.actualizar_oportunidad(oportunidad_id, etapa=None, monto_esperado=None, nota=None)` | Cambia la etapa o el monto, y agrega la nota al historial (chatter) |
+| `crm.eliminar_oportunidad(oportunidad_id)` | Declarada pero **sin política**: el gateway la bloquea y Odoo tampoco permite eliminar a `agente_api` |
 
-Cada respuesta incluye `odoo_refs` (por ejemplo `res.partner:12`, `crm.lead:44`) para la
-auditoría.
+Cada respuesta incluye `odoo_refs` (por ejemplo `res.partner:12`, `crm.lead:44`,
+`mail.message:700`) para la auditoría. Con la política de `agente-comercial`, crear y
+actualizar son de riesgo medio, y mover una oportunidad a `ganada` sube a riesgo alto, que
+requiere aprobación. Las pruebas de integración de escritura usan una empresa propia
+(`PRUEBA-INT-CRM`) y archivan lo que crean.
 
 Cada servidor se construye con `mcp_servers.common.build_server(nombre, funciones)`: recibe
 todas las funciones que implementa y registra solo las listadas en `tools`. Si una herramienta
