@@ -1,0 +1,20 @@
+# Detección de datos sensibles (RS-DAT-01): qué se considera RUT, correo, teléfono o
+# dirección antes de enviar datos al proveedor del modelo.
+#
+# - fields: nombres de campo cuyo valor completo es sensible, agrupados por tipo de dato.
+#   La comparación ignora mayúsculas. Se aplica en cualquier nivel de diccionarios y listas
+#   anidados (por ejemplo, la lista de clientes que devuelve crm.buscar_clientes).
+# - patterns: tipos de dato que además se buscan en texto libre (notas, descripciones,
+#   mensajes). La dirección no tiene patrón fiable y solo se detecta por campo.
+#
+# Los campos de Odoo email_from, email_normalized, phone_sanitized y contact_address se
+# agregan a los de la especificación porque también contienen correos, teléfonos y
+# direcciones de los clientes.
+
+fields:
+  rut: [vat, rut]
+  email: [email, correo, email_from, email_normalized]
+  phone: [phone, mobile, telefono, phone_sanitized]
+  address: [street, street2, direccion, contact_address]
+
+patterns: [rut, email, phone]
