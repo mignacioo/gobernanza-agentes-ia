@@ -197,3 +197,23 @@ solo *propone* invocaciones de herramientas: el agente las envía al gateway, qu
 uv run pytest -m integration tests/integration/test_gemini_provider_integration.py   # una solicitud a Gemini
 ```
 
+
+### Agente (`uv run python -m agent`)
+
+Consola de conversación que solo conoce la dirección del gateway: nunca se conecta a Odoo ni a
+los servidores MCP. Con el gateway en ejecución, en otra terminal:
+
+```bash
+uv run python -m agent --agent-id agente-comercial
+```
+
+- Por cada mensaje: pide al gateway las herramientas de su política, envía la conversación al
+  modelo y, si este propone invocaciones, las envía al gateway con su `justificacion` y devuelve
+  los resultados al modelo hasta obtener la respuesta.
+- Muestra cada herramienta usada con su riesgo (`→ crm.listar_oportunidades (riesgo bajo)`).
+- Comandos: `/herramientas` lista las disponibles; `/salir` o Ctrl+D termina.
+- El prompt de sistema está en `config/agent_prompt.md`. Se ajusta con variables `AGENT_*` en
+  `.env`: `AGENT_GATEWAY_URL`, `AGENT_MAX_TOOL_ITERATIONS` (5 rondas de herramientas por mensaje)
+  y `AGENT_GATEWAY_TIMEOUT`.
+- Si el modelo o el gateway fallan, muestra el error y la conversación sigue como antes del
+  mensaje, así que basta con reintentar.

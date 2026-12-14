@@ -172,8 +172,8 @@ def make_provider(tmp_path: Path, outcomes: list[Any]) -> tuple[GeminiProvider, 
     return provider, models, waits
 
 
-def api_error(code: int) -> errors.APIError:
-    return errors.APIError(code, {"error": {"code": code, "message": "x", "status": "X"}})
+def api_error(code: int, message: str = "x") -> errors.APIError:
+    return errors.APIError(code, {"error": {"code": code, "message": message, "status": "X"}})
 
 
 OK = gemini_response(gtypes.Part(function_call=gtypes.FunctionCall(name="crm.buscar_clientes")))
@@ -220,6 +220,23 @@ async def test_client_error_is_not_retried(tmp_path: Path) -> None:
     with pytest.raises(LLMError, match=r"Gemini respondió con un error \(400\)"):
         await provider.generate([UserMessage("hola")], [])
     assert (len(models.calls), waits) == (1, [])
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (api_error(400, "API key not valid. Please pass a valid API key."), "GEMINI_API_KEY"),
+        (api_error(403), "GEMINI_API_KEY"),
+        (api_error(404), "modelo modelo-de-prueba: revisa GEMINI_MODEL"),
+    ],
+)
+async def test_configuration_errors_say_what_to_check(
+    tmp_path: Path, error: errors.APIError, message: str
+) -> None:
+    """Escenario 3 de #10: una clave inválida o un modelo inexistente dan un error claro."""
+    provider, _, _ = make_provider(tmp_path, [error])
+    with pytest.raises(LLMError, match=message):
+        await provider.generate([UserMessage("hola")], [])
 
 
 # --- Selección de proveedor -------------------------------------------------------------

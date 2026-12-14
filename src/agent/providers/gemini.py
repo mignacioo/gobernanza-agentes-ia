@@ -128,8 +128,17 @@ class GeminiProvider:
                     continue
                 if exc.code == 429:
                     raise LLMRateLimitError(RATE_LIMIT_MESSAGE) from exc
-                raise LLMError(f"Gemini respondió con un error ({exc.code}).") from exc
+                raise LLMError(describe_api_error(exc, self.settings.model)) from exc
         raise AssertionError("inalcanzable")  # pragma: no cover
+
+
+def describe_api_error(exc: errors.APIError, model: str) -> str:
+    """Mensaje para el usuario; los errores de configuración dicen qué revisar en .env."""
+    if exc.code in (401, 403) or "API key" in (exc.message or ""):
+        return "Gemini rechazó la clave de API: revisa GEMINI_API_KEY en .env."
+    if exc.code == 404:
+        return f"Gemini no encontró el modelo {model}: revisa GEMINI_MODEL en .env."
+    return f"Gemini respondió con un error ({exc.code})."
 
 
 # --- Conversión entre los tipos del agente y los de Gemini ------------------------------
