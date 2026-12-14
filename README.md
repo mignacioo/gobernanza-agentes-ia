@@ -154,7 +154,7 @@ consume un número de folio de la serie ficticia.
 |---|---|
 | `facturacion.consultar_facturas(cliente_id=None, estado=None, limite=20)` | Facturas de venta con número, montos, estado (`borrador`, `publicada`, `cancelada`) y estado de pago |
 | `facturacion.crear_borrador_desde_oportunidad(oportunidad_id, monto_esperado)` | Borrador para el cliente de una oportunidad **ganada**, con una línea por su monto más IVA 19 % |
-| `facturacion.validar_factura(factura_id)` | Publica (emite) una factura en **borrador**: Odoo le asigna número |
+| `facturacion.validar_factura(factura_id, monto_total)` | Publica (emite) una factura en **borrador** si su total sigue siendo `monto_total`: Odoo le asigna número |
 
 - Si la oportunidad no está ganada, si ya tiene factura o si `monto_esperado` no coincide con
   Odoo, no crea nada y explica el motivo.
@@ -163,10 +163,13 @@ consume un número de folio de la serie ficticia.
   la oportunidad, el agente no puede declarar un monto menor para evitar la aprobación.
 - La factura guarda `crm.lead:<id>` en su origen (`invoice_origin`).
 - `validar_factura` siempre es de riesgo alto y exige `justificacion`: el agente no puede
-  emitir una factura por sí mismo. Mientras no exista el flujo de aprobación (#40), el gateway
-  la bloquea con «requiere aprobación» y la factura sigue en borrador.
-- Si la factura no existe, no está en borrador o Odoo rechaza publicarla (por ejemplo, porque
-  al cliente le falta el RUT o el giro), no cambia nada y explica el motivo.
+  emitir una factura por sí mismo; queda pendiente hasta que un supervisor la aprueba (ver
+  «Flujo de aprobación»).
+- `monto_total` (con IVA, de `consultar_facturas`) queda en la solicitud, así que el supervisor
+  ve qué monto aprueba. Al ejecutarse, el servidor relee la factura: si su total ya no es ese
+  (alguien la editó mientras esperaba la aprobación), no la publica (amenaza GW-03, #86).
+- Si la factura no existe, no está en borrador, su total cambió u Odoo rechaza publicarla (por
+  ejemplo, porque al cliente le falta el RUT o el giro), no cambia nada y explica el motivo.
 
 Cada servidor se construye con `mcp_servers.common.build_server(nombre, funciones)`: recibe
 todas las funciones que implementa y registra solo las listadas en `tools`. Si una herramienta

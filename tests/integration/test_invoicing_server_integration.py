@@ -165,12 +165,11 @@ async def test_agent_cannot_validate_invoice_by_itself(
     invoice_id = await draft_for(odoo, make_lead, 400_000)
     with running_gateway(tmp_path, CONFIG, POLICIES) as url:
         async with mcp_client(url, "agente-comercial") as client:
-            unjustified = await client.call_tool(
-                "facturacion.validar_factura", {"factura_id": invoice_id}
-            )
+            arguments = {"factura_id": invoice_id, "monto_total": 476_000}  # 400.000 + IVA
+            unjustified = await client.call_tool("facturacion.validar_factura", arguments)
             justified = await client.call_tool(
                 "facturacion.validar_factura",
-                {"factura_id": invoice_id, "justificacion": "El cliente pidió la factura."},
+                {**arguments, "justificacion": "El cliente pidió la factura."},
             )
 
     assert unjustified.is_error
