@@ -44,6 +44,8 @@ from gateway.decision_log import DecisionLog
 from gateway.downstream import Downstream, DownstreamUnavailable, ToolRoute
 from gateway.policy import Decision, PolicyEngine, Risk, load_policies
 from gateway.settings import GatewaySettings
+from panel.app import mount_panel
+from panel.settings import PanelSettings
 
 logger = logging.getLogger(__name__)
 
@@ -378,9 +380,11 @@ def agent_id_from(ctx: ServerRequestContext[Any, Any], header: str) -> str | Non
     return None
 
 
-def create_app(settings: GatewaySettings | None = None) -> FastAPI:
-    """Crea la aplicación. Falla al iniciar si ``mcp_servers.yaml`` o las políticas son
-    inválidos."""
+def create_app(
+    settings: GatewaySettings | None = None, panel_settings: PanelSettings | None = None
+) -> FastAPI:
+    """Crea la aplicación. Falla al iniciar si ``mcp_servers.yaml``, las políticas o
+    ``users.yaml`` son inválidos."""
     settings = settings or GatewaySettings()
     config = load_mcp_servers_config(settings.mcp_servers_path)
     known_tools = {tool for server in config.servers.values() for tool in server.qualified_tools()}
@@ -436,6 +440,9 @@ def create_app(settings: GatewaySettings | None = None) -> FastAPI:
     async def reject(approval_id: str, body: ApprovalDecision) -> dict[str, Any]:
         """Rechaza una solicitud pendiente; la acción no se ejecuta."""
         return await _decide(state["gateway"].reject, approval_id, body)
+
+    # Panel web de supervisores y auditores (#50), con sesión y roles (RS-AUT-01).
+    mount_panel(app, panel_settings)
 
     # Las rutas de /mcp se agregan a la aplicación (no se monta en "/" para no tapar /api).
     app.router.routes.extend(mcp_app.routes)

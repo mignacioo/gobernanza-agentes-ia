@@ -174,6 +174,7 @@ para corregirlas en el informe final o resolverlas en su tarea:
 | API de Odoo | "RPC" | JSON-2 (XML-RPC y JSON-RPC obsoletas desde Odoo 19) | Resuelto en ADR-005; corregir el informe |
 | Pruebas de integración en CI | Corren en cada PR | La CI solo corre las unitarias; las de integración se ejecutan localmente | ADR-002 |
 | Escaneo de secretos en CI | Incluido | No existe todavía | Tarea nueva si el tiempo lo permite |
-| Hash de contraseñas del panel | Argon2id | La dependencia instalada es `bcrypt` | Tarea de autenticación del panel |
+| Hash de contraseñas del panel | Argon2id | `bcrypt` (costo 12), ya instalado | Resuelto en #50; corregir el informe |
+| Expiración de la sesión del panel | 15 minutos | 30 minutos de inactividad, según #50 (`PANEL_SESSION_MINUTES`) | Corregir el informe o ajustar la variable |
 | Clave HMAC de los tokens | En `.env` | Falta en `.env.example` | Tarea de enmascaramiento |
 | Estado de avance | Odoo, gateway, CRM y políticas terminados (al 25-nov) | Terminados: repositorio, Odoo con datos, usuario técnico y cliente de Odoo | Corregir el informe |

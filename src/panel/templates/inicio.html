@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>Hola, {{ user.username }}</h1>
+  <p>Rol: <strong>{{ user.role }}</strong></p>
+  <ul>
+    {% if user.role == Role.SUPERVISOR %}
+    <li><a href="{{ url_for('approvals') }}">Solicitudes de aprobación</a></li>
+    {% endif %}
+  </ul>
+</div>
+{% endblock %}

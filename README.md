@@ -278,6 +278,30 @@ grep '"bloqueada"' logs/gateway_decisions.jsonl   # intentos bloqueados
 El archivo se valida al iniciar (`src/gateway/policy.py`), y una herramienta que no existe en
 `config/mcp_servers.yaml` produce una advertencia.
 
+### Panel web (`/panel`)
+
+El gateway monta el panel de supervisores y auditores en `http://127.0.0.1:8080/panel` (#50).
+Requiere `PANEL_SECRET_KEY` en `.env` (mínimo 32 caracteres); sin ella el gateway arranca sin
+panel y lo advierte en el log.
+
+Los usuarios viven en `config/users.yaml`, con la contraseña cifrada con bcrypt y un rol
+(`supervisor`, `auditor` o `admin`). Para crear o actualizar uno (pide la contraseña sin
+mostrarla, mínimo 12 caracteres):
+
+```bash
+uv run python scripts/crear_usuario.py ana.supervisora supervisor
+```
+
+- Sin sesión, toda página redirige a `/panel/login`.
+- Los roles se verifican en el servidor en cada ruta (`require_role(...)`): por ejemplo, un
+  auditor que abre `/panel/aprobaciones` recibe 403.
+- La sesión es una cookie firmada (`HttpOnly`, `SameSite=Strict`) que expira tras 30 minutos
+  de inactividad (`PANEL_SESSION_MINUTES`). Los formularios llevan token CSRF.
+- Tras 5 intentos fallidos el usuario queda bloqueado 15 minutos (`PANEL_MAX_FAILED_LOGINS`,
+  `PANEL_LOCKOUT_MINUTES`).
+- Inicio y cierre de sesión, fallos, bloqueos y accesos denegados quedan en el log
+  `panel.auditoria`, sin contraseñas.
+
 ### Proveedor del modelo (`src/agent/providers`)
 
 El agente habla con el modelo a través de la interfaz `LLMProvider`. `LLM_PROVIDER=gemini` usa
