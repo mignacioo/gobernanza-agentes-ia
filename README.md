@@ -194,6 +194,23 @@ curl -s http://127.0.0.1:8080/health       # estado de cada servidor MCP
 Si un servidor no arranca o cae, el gateway sigue funcionando sin sus herramientas y responde
 con un error controlado. La configuración opcional (`GATEWAY_*`) está en `.env.example`.
 
+**Cola de aprobaciones** (`src/gateway/approvals.py`, #39): guarda las solicitudes de acciones de
+riesgo alto en SQLite (`data/gateway.db`, que git ignora; ver
+[ADR-004](docs/decisiones/ADR-004-sqlite.md)). No requiere instalar nada: el archivo y la tabla
+`approvals` se crean solos la primera vez. Estados de una solicitud:
+
+```text
+pendiente ─┬─> aprobada ─┬─> ejecutada
+           │             └─> fallida
+           ├─> rechazada
+           └─> expirada   (si nadie decide en 24 h; GATEWAY_APPROVAL_TTL_HOURS)
+```
+
+Solo se decide sobre una solicitud `pendiente`: no se puede aprobar una rechazada o expirada, ni
+decidir dos veces, aunque el gateway y el CLI de supervisores escriban a la vez. Los argumentos
+se guardan enmascarados. El gateway empieza a crear solicitudes con el flujo de aprobación (#40)
+y los supervisores las resuelven con su CLI (#41).
+
 ### Políticas de los agentes (`config/policies.yaml`)
 
 Define qué herramientas puede usar cada agente (identificado por `X-Agent-Id`) y con qué

@@ -30,7 +30,7 @@ fuente única de verdad y el gateway solo guarda referencias (por ejemplo, `acco
 
    | Tabla | Contenido | Restricciones clave |
    |---|---|---|
-   | `approvals` | Solicitudes de aprobación | `estado` con `CHECK` (PENDIENTE, APROBADA, RECHAZADA, EJECUTADA); argumentos enmascarados en JSON |
+   | `approvals` | Solicitudes de aprobación | `status` con `CHECK` (pendiente, aprobada, rechazada, expirada, ejecutada, fallida); argumentos enmascarados en JSON |
    | `audit_log` | Registro de decisiones | Solo inserción (*triggers* rechazan `UPDATE` y `DELETE`); `prev_hash` y `hash` SHA-256, `hash` único; `solicitud_id` referencia a `approvals` |
    | `vault` | Token → valor real cifrado | `valor_cifrado` con Fernet; sin relación con las otras tablas |
 
