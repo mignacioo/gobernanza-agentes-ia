@@ -65,6 +65,7 @@ def running_gateway(tmp_path: Path, mcp_servers: str | Path, policies: str | Pat
         policies_path=_as_path(tmp_path, "policies.yaml", policies),
         downstream_timeout=10,
         db_path=tmp_path / "gateway.db",
+        decisions_log_path=tmp_path / "gateway_decisions.jsonl",
     )
     server = uvicorn.Server(
         uvicorn.Config(

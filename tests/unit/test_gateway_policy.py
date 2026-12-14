@@ -18,6 +18,7 @@ from gateway.app import (
     META_REVIEW,
     META_RISK,
     NEEDS_JUSTIFICATION,
+    NOT_ALLOWED,
     QUERY_REQUEST,
     Gateway,
     create_app,
@@ -84,11 +85,11 @@ async def test_direct_call_to_forbidden_tool_is_blocked(
     gateway_url: str, agent: str, tool: str, arguments: dict
 ) -> None:
     """Criterio 2 de #32: invocar directamente lo no permitido devuelve bloqueo con un mensaje
-    neutro: el mismo que para una herramienta inexistente, sin detalles de la política."""
+    neutro (#42): el mismo que para una herramienta inexistente, sin detalles de la política."""
     async with mcp_client(gateway_url, agent) as client:
         result = await client.call_tool(tool, arguments)
     assert result.is_error
-    assert text(result) == f"La herramienta {tool} no está disponible."
+    assert text(result) == NOT_ALLOWED
 
 
 async def test_low_risk_executes(gateway_url: str) -> None:

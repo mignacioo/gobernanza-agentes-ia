@@ -284,3 +284,43 @@ def test_evaluation_takes_less_than_one_second(engine: PolicyEngine) -> None:
         engine.evaluate(AGENT, BORRADOR, {"monto_total": 6_000_000})
     elapsed = time.perf_counter() - start
     assert elapsed < 1.0, f"10.000 evaluaciones tardaron {elapsed:.3f} s"
+
+
+# --- Condiciones de bloqueo (#42) -------------------------------------------------------
+
+DENY_POLICY = """
+agents:
+  agente-comercial:
+    tools:
+      crm.crear_oportunidad:
+        risk: medio
+        deny_if:
+          - {field: monto_esperado, gt: 1000000000}
+          - {field: nombre, eq: "borrar todo"}
+"""
+
+
+@pytest.mark.parametrize(
+    ("arguments", "allowed"),
+    [
+        ({"monto_esperado": 5_000_000, "nombre": "Licencias"}, True),
+        ({"monto_esperado": 1_000_000_000}, True),  # en el límite: gt no lo incluye
+        ({"monto_esperado": 1_000_000_001}, False),
+        ({"monto_esperado": "mucho"}, False),  # tipo no comparable: ante la duda, se bloquea
+        ({"nombre": "borrar todo"}, False),
+        ({}, True),  # el campo no viene: la condición no aplica
+    ],
+)
+def test_deny_if_blocks_matching_arguments(tmp_path: Path, arguments: dict, allowed: bool) -> None:
+    engine = load_policies(write(tmp_path, "policies.yaml", DENY_POLICY))
+    decision = engine.evaluate(AGENT, "crm.crear_oportunidad", arguments)
+    assert decision.allowed is allowed
+    if not allowed:
+        assert "bloqueado por deny_if" in decision.reason
+        assert not decision.missing_justification
+
+
+def test_deny_if_does_not_take_a_target_risk(tmp_path: Path) -> None:
+    content = DENY_POLICY.replace("gt: 1000000000}", "gt: 1000000000, to: alto}")
+    with pytest.raises(ConfigError, match="to: campo desconocido"):
+        load_policies(write(tmp_path, "policies.yaml", content))
