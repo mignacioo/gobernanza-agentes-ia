@@ -13,6 +13,18 @@ Tratamiento por riesgo (#32):
   agente recibe su id. Cuando un supervisor la aprueba (``POST /api/approvals/<id>/approve``),
   el gateway ejecuta la invocación original y guarda el resultado; si la rechaza, no se ejecuta
   nada. El agente consulta el estado con ``gobernanza.consultar_solicitud``.
+
+Enmascaramiento (#46, RS-DAT-01): el modelo solo ve tokens (``<RUT_7f3a9c>``) y Odoo recibe los
+valores reales, que la bóveda (#45) recupera en el equipo local.
+
+- Los argumentos del agente se normalizan a tokens (si el modelo copió un dato en claro, también
+  se tokeniza) y se desenmascaran solo para evaluar la política y ejecutar. Las aprobaciones y la
+  traza guardan la versión con tokens. Un token que no está en la bóveda bloquea la invocación.
+- El resultado de cada herramienta se enmascara antes de devolverlo al agente.
+- ``POST /api/mask`` (solo desde el equipo local) enmascara el mensaje del usuario antes de que
+  el agente lo envíe al modelo.
+- Sin ``VAULT_KEY`` el gateway no arranca: degradar enviaría datos en claro al modelo o
+  rompería las acciones que usan tokens.
 """
 
 import copy
@@ -28,7 +40,7 @@ import mcp_types as types
 from fastapi import FastAPI, HTTPException
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from starlette.requests import Request
 
 from common.config import load_mcp_servers_config
@@ -43,8 +55,14 @@ from gateway.audit import AuditEvent, AuditLog, extract_odoo_refs
 from gateway.db import connect
 from gateway.downstream import Downstream, DownstreamUnavailable, ToolRoute
 from gateway.masking.detectors import SensitiveDataDetector, load_masking_config
+from gateway.masking.vault import (
+    TOKEN_PATTERN,
+    TokenVault,
+    UnknownTokenError,
+    load_vault_key,
+)
 from gateway.policy import Decision, PolicyEngine, Risk, load_policies
-from gateway.settings import GatewaySettings
+from gateway.settings import LOCAL_HOSTS, GatewaySettings
 from panel.app import mount_panel
 from panel.settings import PanelSettings
 
@@ -101,6 +119,13 @@ PENDING_APPROVAL = (
     "todavía no se ejecutó. Consulta su estado con " + QUERY_REQUEST + "."
 )
 REQUEST_NOT_FOUND = "No existe una solicitud con id {id}."
+# El modelo usó un token que no está en la bóveda (lo inventó o lo alteró): no se ejecuta.
+INVALID_PROTECTED_DATA = (
+    "Los argumentos contienen un dato protegido desconocido; usa los tokens tal como los "
+    "entregaron las herramientas."
+)
+# Contenido que no es texto: no se puede revisar, así que no se entrega al modelo (#46).
+NON_TEXT_OMITTED = "[contenido no textual omitido por el gateway]"
 
 
 def error_result(message: str) -> types.CallToolResult:
@@ -117,12 +142,16 @@ class Gateway:
         policy: PolicyEngine,
         approvals: ApprovalQueue,
         audit_log: AuditLog | None = None,
+        vault: TokenVault | None = None,
     ) -> None:
         self.downstream = downstream
         self.policy = policy
         self.approvals = approvals
+        # Bóveda de tokens (#46). ``create_app`` siempre la entrega; sin ella (pruebas de otras
+        # capas) los argumentos y resultados pasan sin cambios.
+        self.vault = vault
         # Sin una traza explícita, se usa la de la misma base que la cola: nunca sin auditar.
-        self.audit_log = audit_log or AuditLog(approvals.conn)
+        self.audit_log = audit_log or AuditLog(approvals.conn, vault=vault)
 
     def list_tools(self, agent_id: str | None) -> list[types.Tool]:
         """Herramientas que el agente puede usar: publicadas **y** permitidas por su política,
@@ -166,37 +195,48 @@ class Gateway:
         if justification is not None and not isinstance(justification, str):
             justification = str(justification)
 
+        # #46: la versión con tokens es la que se guarda; la real solo se usa aquí dentro.
+        masked_arguments = self.mask(arguments)
+        try:
+            arguments = self.unmask(masked_arguments)
+        except UnknownTokenError:
+            decision = Decision(False, Risk.ALTO, "argumentos con un token desconocido")
+            await self.audit(agent_id, tool, "bloqueada", decision, masked_arguments)
+            return error_result(INVALID_PROTECTED_DATA)
+
         # La política se evalúa siempre, aunque la herramienta no se haya listado: protege
         # contra invocaciones directas a herramientas no permitidas (RS-POL-01).
         decision = self.policy.evaluate(agent_id, tool, arguments, justification=justification)
         if not decision.allowed:
-            await self.audit(agent_id, tool, "bloqueada", decision, arguments)
+            await self.audit(agent_id, tool, "bloqueada", decision, masked_arguments)
             message = NEEDS_JUSTIFICATION if decision.missing_justification else NOT_ALLOWED
             return error_result(message)
 
         route = self.downstream.routes.get(tool)
         if route is None:
             # Permitida por la política, pero su servidor no arrancó o no la publica.
-            await self.audit(agent_id, tool, "fallida", decision, arguments)
+            await self.audit(agent_id, tool, "fallida", decision, masked_arguments)
             return error_result(NOT_AVAILABLE.format(tool=tool))
 
         try:
             # Validación con el esquema de la herramienta antes de reenviar (RS-VAL-01).
             jsonschema.validate(arguments, route.tool.input_schema)
         except jsonschema.ValidationError as exc:
-            await self.audit(agent_id, tool, "bloqueada", decision, arguments)
-            return error_result(f"Argumentos inválidos para {tool}: {exc.message}")
+            await self.audit(agent_id, tool, "bloqueada", decision, masked_arguments)
+            # El mensaje de jsonschema puede citar el valor real: vuelve con su token.
+            message = self.remask(exc.message, masked_arguments)
+            return error_result(f"Argumentos inválidos para {tool}: {message}")
 
         if decision.risk is Risk.ALTO:
-            return await self.request_approval(agent_id, route, arguments, justification, decision)
+            return await self.request_approval(
+                agent_id, route, masked_arguments, self.mask(justification), decision
+            )
 
-        masked_arguments = arguments
-        arguments = await self.prepare_arguments(route, arguments)
         try:
             result = await self.downstream.call(route, arguments)
         except DownstreamUnavailable as exc:
             await self.audit(agent_id, tool, "fallida", decision, masked_arguments)
-            return error_result(str(exc))
+            return error_result(self.remask(str(exc), masked_arguments))
 
         result = await self.process_result(route, result)
         await self.audit(
@@ -253,23 +293,29 @@ class Gateway:
 
         La aprobación es atómica (#39): si dos supervisores aprueban a la vez, solo uno ejecuta.
         """
-        approval = self.approvals.approve(approval_id, user, comment)
+        # El comentario del supervisor puede citar datos y el agente lo lee (#46).
+        approval = self.approvals.approve(approval_id, user, self.mask(comment))
         await self._audit_approval(approval, "aprobada")
         route = self.downstream.routes.get(approval.tool)
         if route is None:
             return await self._finish(approval, False, [NOT_AVAILABLE.format(tool=approval.tool)])
-        arguments = await self.prepare_arguments(route, approval.args_masked)
+        try:
+            arguments = await self.prepare_arguments(route, approval.args_masked)
+        except UnknownTokenError:
+            return await self._finish(approval, False, [INVALID_PROTECTED_DATA])
         try:
             result = await self.downstream.call(route, arguments)
         except DownstreamUnavailable as exc:
-            return await self._finish(approval, False, [str(exc)])
+            return await self._finish(
+                approval, False, [self.remask(str(exc), approval.args_masked)]
+            )
         result = await self.process_result(route, result)
         texts = [block.text for block in result.content if isinstance(block, types.TextContent)]
         return await self._finish(approval, not result.is_error, texts, odoo_refs_of(result))
 
     async def reject(self, approval_id: str, user: str, comment: str | None) -> Approval:
         """Rechaza la solicitud: la acción no se ejecuta."""
-        approval = self.approvals.reject(approval_id, user, comment)
+        approval = self.approvals.reject(approval_id, user, self.mask(comment))
         await self._audit_approval(approval, "rechazada")
         return approval
 
@@ -330,19 +376,73 @@ class Gateway:
             meta={META_RISK: str(Risk.BAJO)},
         )
 
-    # --- Ganchos: se implementan en tareas posteriores ---------------------------------
+    # --- Enmascaramiento (#46) ----------------------------------------------------------
+
+    def mask(self, data: Any) -> Any:
+        """Copia de ``data`` con cada dato sensible reemplazado por su token."""
+        return self.vault.mask(data) if self.vault is not None and data is not None else data
+
+    def unmask(self, data: Any) -> Any:
+        """Copia de ``data`` con los valores reales; ``UnknownTokenError`` ante un token
+        que no está en la bóveda."""
+        return self.vault.unmask(data) if self.vault is not None else data
+
+    def mask_text(self, text: str) -> str:
+        """Enmascara un texto. Si es JSON (como responden los servidores MCP), se enmascara
+        la estructura, para reconocer también los campos sensibles (dirección incluida).
+
+        Un texto sin datos sensibles vuelve idéntico (escenario 3 de #17).
+        """
+        if self.vault is None:
+            return text
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return self.vault.mask(text)
+        if not isinstance(data, dict | list):
+            return self.vault.mask(text)
+        masked = self.vault.mask(data)
+        return text if masked == data else json.dumps(masked, ensure_ascii=False)
+
+    def remask(self, text: str, masked_arguments: Any) -> str:
+        """Vuelve a poner los tokens de ``masked_arguments`` en un mensaje que pudo citar sus
+        valores reales (un error de validación o del servidor), y enmascara el resto."""
+        if self.vault is None:
+            return text
+        tokens = {match.group() for match in TOKEN_PATTERN.finditer(json.dumps(masked_arguments))}
+        for token in sorted(tokens):
+            try:
+                text = text.replace(self.vault.detokenize(token), token)
+            except UnknownTokenError:
+                continue
+        return self.mask_text(text)
 
     async def prepare_arguments(
         self, route: ToolRoute, arguments: dict[str, Any]
     ) -> dict[str, Any]:
         """Reemplaza tokens por valores reales antes de llamar al servidor (#46)."""
-        return arguments
+        return self.unmask(arguments)
 
     async def process_result(
         self, route: ToolRoute, result: types.CallToolResult
     ) -> types.CallToolResult:
-        """Enmascara los datos sensibles del resultado antes de devolverlo (#46)."""
-        return result
+        """Enmascara los datos sensibles del resultado antes de devolverlo (#46).
+
+        Se enmascara también un resultado de error: puede citar los datos. El contenido que
+        no es texto no se puede revisar y se reemplaza por un aviso (falla cerrada).
+        """
+        if self.vault is None:
+            return result
+        content: list[Any] = [
+            block.model_copy(update={"text": self.mask_text(block.text)})
+            if isinstance(block, types.TextContent)
+            else types.TextContent(text=NON_TEXT_OMITTED)
+            for block in result.content
+        ]
+        structured = result.structured_content
+        if structured is not None:
+            structured = self.mask(structured)
+        return result.model_copy(update={"content": content, "structured_content": structured})
 
     async def audit(
         self,
@@ -366,7 +466,7 @@ class Gateway:
             tool,
             outcome,
             decision.risk,
-            decision.reason,
+            self.mask(decision.reason),  # Un comentario del supervisor puede citar datos
         )
         self.audit_log.append(
             AuditEvent(
@@ -375,7 +475,7 @@ class Gateway:
                 decision=outcome,
                 risk=decision.risk,
                 reason=decision.reason,
-                args_masked=arguments or {},
+                args_masked=self.mask(arguments or {}),
                 odoo_refs=odoo_refs or [],
                 approver=approval.decided_by if approval else None,
                 approval_id=approval.id if approval else None,
@@ -419,6 +519,12 @@ def _iso(moment: datetime | None) -> str | None:
     return moment.isoformat() if moment is not None else None
 
 
+class MaskRequest(BaseModel):
+    """Cuerpo de ``POST /api/mask``."""
+
+    text: str = Field(max_length=20_000, description="Texto que se enviará al modelo.")
+
+
 class ApprovalDecision(BaseModel):
     """Cuerpo de ``POST /api/approvals/<id>/approve`` y ``.../reject``."""
 
@@ -435,16 +541,23 @@ def agent_id_from(ctx: ServerRequestContext[Any, Any], header: str) -> str | Non
 
 
 def create_app(
-    settings: GatewaySettings | None = None, panel_settings: PanelSettings | None = None
+    settings: GatewaySettings | None = None,
+    panel_settings: PanelSettings | None = None,
+    *,
+    vault_key: SecretStr | None = None,
 ) -> FastAPI:
     """Crea la aplicación. Falla al iniciar si ``mcp_servers.yaml``, las políticas,
-    ``masking.yaml`` o ``users.yaml`` son inválidos."""
+    ``masking.yaml`` o ``users.yaml`` son inválidos, o si falta ``VAULT_KEY`` (``VaultError``).
+
+    ``vault_key`` permite a las pruebas usar su propia clave; por omisión se lee de ``.env``.
+    """
     settings = settings or GatewaySettings()
     config = load_mcp_servers_config(settings.mcp_servers_path)
     known_tools = {tool for server in config.servers.values() for tool in server.qualified_tools()}
     policy = load_policies(settings.policies_path, known_tools)
-    # La traza pasa los argumentos por el detector de datos sensibles (RS-AUD-02).
     detector = SensitiveDataDetector(load_masking_config())
+    # Falla cerrada (#46): sin clave no hay bóveda y sin bóveda no se arranca.
+    vault_key = vault_key or load_vault_key()
     state: dict[str, Gateway] = {}
 
     async def on_list_tools(
@@ -469,10 +582,12 @@ def create_app(
         )
         conn = connect(settings.db_path)
         approvals = ApprovalQueue(conn, ttl=timedelta(hours=settings.approval_ttl_hours))
-        audit_log = AuditLog(conn, detector)
+        vault = TokenVault(conn, vault_key, detector)
+        # La traza guarda los datos sensibles como tokens (RS-AUD-02, #46).
+        audit_log = AuditLog(conn, vault=vault)
         try:
             async with downstream, mcp_server.session_manager.run():
-                state["gateway"] = Gateway(downstream, policy, approvals, audit_log)
+                state["gateway"] = Gateway(downstream, policy, approvals, audit_log, vault)
                 logger.info("servidores MCP: %s", downstream.status())
                 yield
         finally:
@@ -497,6 +612,15 @@ def create_app(
     async def reject(approval_id: str, body: ApprovalDecision) -> dict[str, Any]:
         """Rechaza una solicitud pendiente; la acción no se ejecuta."""
         return await _decide(state["gateway"].reject, approval_id, body)
+
+    # El agente enmascara aquí el mensaje del usuario antes de enviarlo al modelo (#46). Solo
+    # responde a clientes del equipo local: la respuesta crea tokens en la bóveda.
+    @app.post("/api/mask")
+    async def mask(body: MaskRequest, request: Request) -> dict[str, str]:
+        """Devuelve el texto con los datos sensibles reemplazados por tokens."""
+        if request.client is None or request.client.host not in LOCAL_HOSTS:
+            raise HTTPException(status_code=403, detail="Solo disponible desde el equipo local.")
+        return {"text": state["gateway"].mask_text(body.text)}
 
     # Panel web de supervisores y auditores (#50), con sesión y roles (RS-AUT-01). Resuelve las
     # solicitudes con este mismo gateway y el usuario de la sesión (#51).

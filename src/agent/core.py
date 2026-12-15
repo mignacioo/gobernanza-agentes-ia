@@ -2,7 +2,8 @@
 
 Por cada mensaje del usuario:
 
-1. Pide al gateway las herramientas que este agente puede usar.
+1. Pide al gateway las herramientas que este agente puede usar y que enmascare el mensaje:
+   el modelo nunca recibe un RUT, correo, teléfono o dirección en claro (#46).
 2. Envía el historial y las herramientas al modelo (``LLMProvider``).
 3. Si el modelo propone invocaciones, las envía **al gateway** (nunca a Odoo) y devuelve los
    resultados al modelo. Repite hasta que el modelo responda con texto o se alcance el límite
@@ -39,6 +40,8 @@ class Gateway(Protocol):
 
     async def list_tools(self) -> list[ToolSpec]: ...
 
+    async def mask_text(self, text: str) -> str: ...
+
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolOutcome: ...
 
 
@@ -71,7 +74,7 @@ class Agent:
         executions: list[ToolExecution] = []
         try:
             tools = await self.gateway.list_tools()
-            self.history.append(UserMessage(text))
+            self.history.append(UserMessage(await self.gateway.mask_text(text)))
             for _ in range(self.max_tool_iterations):
                 response = await self.provider.generate(
                     self.history, tools, system=self.system_prompt
