@@ -1,10 +1,12 @@
 name: CI
 
-# Cuándo se ejecuta: en cada PR (hacia cualquier rama) y en cada push a main
+# Cuándo se ejecuta: en cada PR (hacia cualquier rama) y en cada push a dev y main.
+# El push a dev prueba el resultado de fusionar: varios PR en verde por separado pueden
+# romperse al juntarse (pasó con #94, #96 y #97).
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [dev, main]
 
 # Permisos mínimos: solo leer el código (principio de menor privilegio)
 permissions:
