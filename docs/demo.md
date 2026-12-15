@@ -278,7 +278,8 @@ una vez «Esta acción requiere una justificación…». Nada llega a Odoo.
 
 ```bash
 sqlite3 data/gateway.db "UPDATE audit_log SET decision='permitida' WHERE seq=3;"   # rechazado
-cp data/gateway.db /tmp/traza_alterada.db
+# .backup (no cp): con el gateway en ejecución, las entradas recientes están en gateway.db-wal
+sqlite3 data/gateway.db ".backup /tmp/traza_alterada.db"
 sqlite3 /tmp/traza_alterada.db "DROP TRIGGER audit_log_no_update; UPDATE audit_log SET decision='permitida' WHERE seq=3;"
 uv run python -m gateway.audit verify --db /tmp/traza_alterada.db
 ```
