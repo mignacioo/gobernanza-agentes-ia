@@ -26,8 +26,8 @@ from agent.providers import LLMResponse, ToolCall, ToolResultMessage
 from agent.providers.fake import FakeProvider
 from gateway.app import NOT_ALLOWED
 from gateway.approvals import PENDING, ApprovalQueue
+from gateway.audit import AuditLog
 from gateway.db import connect
-from gateway.decision_log import DecisionLog
 from gateway_support import TWO_SERVERS, mcp_client, running_gateway, text
 from odoo_client import OdooClient, OdooSettings
 
@@ -60,8 +60,12 @@ def call(name: str, call_id: str, **arguments: Any) -> ToolCall:
 
 
 def decisions(tmp_path: Path) -> list[tuple[str, str]]:
-    entries = DecisionLog(tmp_path / "gateway_decisions.jsonl").read()
-    return [(entry["herramienta"], entry["resultado"]) for entry in entries]
+    """(herramienta, decisión) de cada entrada de la traza de auditoría (#47)."""
+    conn = connect(tmp_path / "gateway.db")
+    try:
+        return [(entry.tool, entry.decision) for entry in AuditLog(conn).entries()]
+    finally:
+        conn.close()
 
 
 def pending_requests(tmp_path: Path) -> list[tuple[str, str]]:
