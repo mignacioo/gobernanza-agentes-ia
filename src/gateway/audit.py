@@ -20,10 +20,13 @@ Protecciones:
 - ``prev_hash`` y ``hash`` únicos: dos entradas no pueden colgar de la misma anterior.
 - Cada inserción es una transacción ``IMMEDIATE`` (bloqueo de escritura) más un candado del
   proceso: la lectura del último hash y la inserción no se intercalan con otra (DB-06).
-- Antes de guardar, los argumentos y el motivo pasan por el detector de datos sensibles (#44):
-  lo que se detecte se reemplaza por ``[rut]``, ``[email]``, ``[phone]`` o ``[address]``
-  (RS-AUD-02). Cuando llegue el enmascaramiento con tokens (#46), los argumentos ya vendrán
-  enmascarados y esto queda como defensa en profundidad.
+- Antes de guardar, los argumentos y el motivo se enmascaran (RS-AUD-02). Con la bóveda de
+  tokens (#46, la usa el gateway) cada dato sensible queda como su token (``<RUT_7f3a9c>``):
+  el auditor puede ver que dos acciones tocaron el mismo dato y, con acceso a la bóveda y a
+  ``VAULT_KEY``, recuperar el valor en una investigación, sin que la traza lo tenga en claro.
+  Los argumentos llegan ya con tokens; volver a enmascarar aquí es defensa en profundidad
+  (respeta los tokens y tokeniza lo que se haya escapado). Sin bóveda, el detector (#44)
+  reemplaza los datos por ``[rut]``, ``[email]``, ``[phone]`` o ``[address]``.
 """
 
 import argparse
@@ -39,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from gateway.masking.detectors import SensitiveDataDetector
+from gateway.masking.vault import TokenVault
 from gateway.policy import Risk
 
 GENESIS_HASH = "0" * 64
@@ -230,19 +234,24 @@ class AuditEntry:
 
 
 class AuditLog:
-    """Traza encadenada sobre una conexión de ``gateway.db.connect``."""
+    """Traza encadenada sobre una conexión de ``gateway.db.connect``.
+
+    ``vault`` (preferida) guarda los datos sensibles como tokens; ``detector``, como ``[tipo]``.
+    """
 
     def __init__(
         self,
         conn: sqlite3.Connection,
         detector: SensitiveDataDetector | None = None,
         *,
+        vault: TokenVault | None = None,
         read_only: bool = False,
     ) -> None:
         """``read_only=True`` (consultas del CLI, #48) no crea el esquema: en una conexión de
         solo lectura, ``CREATE ... IF NOT EXISTS`` falla en algunas versiones de SQLite."""
         self.conn = conn
         self.detector = detector
+        self.vault = vault
         self._lock = threading.Lock()
         if not read_only:
             conn.executescript(AUDIT_SCHEMA)
@@ -253,7 +262,10 @@ class AuditLog:
             raise ValueError(f"decisión desconocida: {event.decision}")
         args: Any = dict(event.args_masked)
         reason = event.reason
-        if self.detector is not None:
+        if self.vault is not None:
+            args = self.vault.mask(json.loads(json.dumps(args, ensure_ascii=False, default=str)))
+            reason = self.vault.mask(reason)
+        elif self.detector is not None:
             args = redact(args, self.detector)
             reason = redact(reason, self.detector)
         with self._lock:

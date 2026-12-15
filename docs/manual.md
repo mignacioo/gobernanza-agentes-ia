@@ -179,7 +179,7 @@ tienen valor por defecto están comentadas: descoméntalas solo para cambiarlas.
 | `GATEWAY_DOWNSTREAM_TIMEOUT` | No | Segundos para arrancar un servidor MCP y para cada invocación (30) |
 | `GATEWAY_DB_PATH`, `GATEWAY_APPROVAL_TTL_HOURS` | No | Base de la cola de aprobaciones (`data/gateway.db`) y horas antes de que una solicitud expire (24) |
 | `AGENT_GATEWAY_URL`, `AGENT_MAX_TOOL_ITERATIONS`, `AGENT_GATEWAY_TIMEOUT` | No | URL del gateway para el agente, rondas de herramientas por mensaje (5) y espera por solicitud (60 s) |
-| `VAULT_KEY` | Pendiente | Clave Fernet de la bóveda de tokens (#45); el gateway la usará al enmascarar (**#46**) |
+| `VAULT_KEY` | Sí | Clave Fernet de la bóveda de tokens (#45, #46). Sin ella el gateway no arranca. Se genera con el comando de `.env.example`; respáldala aparte: si se pierde, los tokens guardados no se pueden recuperar |
 | `PANEL_SECRET_KEY` | Pendiente | Firma de la cookie del panel; aún no se usa (**#50**) |
 
 > Nunca pegues los valores de `.env` en issues, PR, chats ni capturas. Si una key se expone,
@@ -213,6 +213,19 @@ Escribe consultas en español (por ejemplo, «¿qué oportunidades ganadas hay?�
 `/herramientas` lista lo que la política permite a este agente; `/salir` o Ctrl+D termina. Cada
 herramienta usada se muestra con su riesgo. Todo lo enviado al modelo queda en
 `logs/llm_outbound.jsonl`.
+
+El modelo nunca ve un RUT, correo, teléfono o dirección: el gateway los reemplaza por tokens
+como `<RUT_7f3a9c>` en tu mensaje (vía `POST /api/mask`) y en los resultados de las
+herramientas, y los vuelve a su valor real solo al ejecutar en Odoo. Por eso las respuestas del
+agente muestran tokens. Para comprobar que nada salió en claro, al terminar una sesión:
+
+```bash
+uv run python scripts/verificar_fugas.py
+```
+
+Debe terminar con «Hallazgos: 0.». Si reporta algo, indica la línea, el tipo de dato y dónde
+está, sin mostrar el valor. Un registro anterior a la #46 sí tiene hallazgos: para una demo
+limpia, archiva o renombra `logs/llm_outbound.jsonl` antes de empezar.
 
 **Terminal 3: aprobaciones.** Una acción de riesgo alto (por ejemplo, validar una factura) no se
 ejecuta: queda pendiente. Un supervisor la decide con el CLI, con el gateway en ejecución:
@@ -314,9 +327,6 @@ el arranque con un mensaje que indica el campo.
 
 Otras funciones pendientes que este manual documentará cuando se fusionen:
 
-- **Enmascaramiento de datos sensibles** (RUT, correo, teléfono y dirección) antes de enviarlos
-  al modelo: detectores (**#44**), bóveda de tokens cifrada con `VAULT_KEY` (**#45**) e
-  integración en el gateway y el agente (**#46**).
 - **Registro de auditoría encadenado con hash** (**#47**), su consulta por API y CLI (**#48**)
   y la verificación de integridad (**#49**).
 
@@ -330,6 +340,8 @@ Otras funciones pendientes que este manual documentará cuando se fusionen:
 | Un script falla al inicio indicando una variable | Falta esa variable en `.env` | Complétala (sección 3) |
 | Error 401 de Odoo en `probar_api_odoo.py`, la carga o el gateway | API key vencida, revocada o de otro usuario | Genera una nueva (`agente_api` para `ODOO_API_KEY`, admin para `ODOO_SEED_API_KEY`) y actualiza `.env` |
 | `/health` muestra un servidor con error | El servidor MCP no arrancó (configuración, Odoo caído o herramienta no implementada) | Lee el motivo en `/health` y en la terminal del gateway; corrige y reinicia |
+| El gateway no arrancó: falta `VAULT_KEY` en .env | La bóveda de tokens no tiene clave | Genérala con el comando de `.env.example` y agrégala a `.env` |
+| `verificar_fugas.py` reporta hallazgos | El registro tiene sesiones anteriores a la #46, o un dato escapó al enmascaramiento | Revisa la línea indicada; si es de una sesión nueva, repórtalo como bug de seguridad |
 | El gateway no arranca: puerto 8080 en uso | Otro proceso, o un gateway anterior, usa el puerto | Cierra el anterior o define `GATEWAY_PORT` (y ajusta `AGENT_GATEWAY_URL`) |
 | El agente no ve herramientas | El `--agent-id` no tiene política | Usa un agente de `config/policies.yaml` o agrégalo (sección 6) |
 | El agente muestra «error>» y no responde | Gateway apagado o límite de tasa de Gemini (429) | Inicia el gateway; ante 429, espera y reintenta: la conversación se conserva |
@@ -342,6 +354,8 @@ estado, pero ten en cuenta qué se pierde:
 - `docker compose down -v` **borra la base de Odoo y todos sus datos** (incluidos `agente_api`,
   sus permisos y la carga ficticia). Después hay que repetir los pasos 2.3 a 2.5.
 - Borrar `data/gateway.db` **borra la cola de aprobaciones**, incluidas las solicitudes
-  pendientes y el historial de decisiones. El gateway la recrea vacía al iniciar.
+  pendientes y el historial de decisiones, la traza de auditoría y la bóveda de tokens (los
+  tokens que aparecen en la traza ya no se podrán resolver). El gateway la recrea vacía al
+  iniciar.
 
 Para solo detener los servicios sin perder datos, usa `docker compose stop`.

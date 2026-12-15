@@ -2,12 +2,16 @@
 
 Es la única conexión del agente con las herramientas: no habla con los servidores MCP ni con
 Odoo (RS-GW-01). Se identifica con el encabezado ``X-Agent-Id`` en cada solicitud.
+
+Además usa ``POST /api/mask`` del mismo gateway para enmascarar el mensaje del usuario antes de
+enviarlo al modelo (#46).
 """
 
 import json
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, Self
+from urllib.parse import urljoin
 
 import httpx2
 from mcp import Client
@@ -40,6 +44,7 @@ class GatewayClient:
         self, url: str, agent_id: str, *, header: str = "X-Agent-Id", timeout: float = 60.0
     ) -> None:
         self.url = url
+        self.mask_url = urljoin(url, "/api/mask")
         self._http = httpx2.AsyncClient(headers={header: agent_id}, timeout=timeout)
         self._client = Client(streamable_http_client(url, http_client=self._http))
 
@@ -72,6 +77,19 @@ class GatewayClient:
         except Exception as exc:
             raise GatewayUnavailable("El gateway no respondió al listar herramientas.") from exc
         return [ToolSpec(tool.name, tool.description or "", tool.input_schema) for tool in tools]
+
+    async def mask_text(self, text: str) -> str:
+        """Texto con los datos sensibles reemplazados por tokens (RS-DAT-01).
+
+        Si el gateway no responde, lanza ``GatewayUnavailable``: el mensaje no se envía al
+        modelo sin enmascarar.
+        """
+        try:
+            response = await self._http.post(self.mask_url, json={"text": text})
+            response.raise_for_status()
+            return str(response.json()["text"])
+        except Exception as exc:
+            raise GatewayUnavailable("El gateway no pudo enmascarar el mensaje.") from exc
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
         try:
