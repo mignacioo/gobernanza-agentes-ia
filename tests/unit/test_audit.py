@@ -28,7 +28,7 @@ import pytest
 
 from common.rut import format_rut
 from gateway.app import JUSTIFICATION, QUERY_REQUEST, UNKNOWN_AGENT, Gateway
-from gateway.approvals import ApprovalQueue
+from gateway.approvals import ApprovalQueue, SelfDecision
 from gateway.audit import (
     DECISIONS,
     GENESIS_HASH,
@@ -504,6 +504,21 @@ async def test_approval_decisions_record_the_approver(gateway: Gateway) -> None:
     ]
     assert entries(gateway)[1].reason.endswith("Revisado con el cliente")
     assert {e.args_masked["texto"] for e in entries(gateway)} == {"factura"}
+
+
+@pytest.mark.parametrize("decide", ["approve", "reject"])
+async def test_self_decision_is_refused_without_a_new_entry(gateway: Gateway, decide: str) -> None:
+    """Amenaza PA-03: quien creó la solicitud no puede resolverla. No hay decisión que
+    registrar: la solicitud sigue pendiente y la traza no agrega ninguna entrada."""
+    approval_id = await pending(gateway)
+    before = entries(gateway)
+
+    with pytest.raises(SelfDecision):
+        await getattr(gateway, decide)(approval_id, AGENT, "Me la apruebo yo")
+
+    assert gateway.approvals.get(approval_id).status == "pendiente"
+    assert entries(gateway) == before
+    assert [entry.decision for entry in before] == ["pendiente"]
 
 
 async def test_unknown_agent_is_recorded_with_a_placeholder(gateway: Gateway) -> None:
