@@ -147,7 +147,7 @@ def main(
         filters = AuditFilter.from_text(
             args.desde, args.hasta, args.agente, args.herramienta, args.decision
         )
-        page = AuditLog(conn).query(filters, limit=args.limite, offset=args.offset)
+        page = AuditLog(conn, read_only=True).query(filters, limit=args.limite, offset=args.offset)
     except ValueError as exc:
         write(f"error: {exc}")
         return 1

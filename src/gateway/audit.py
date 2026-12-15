@@ -233,12 +233,19 @@ class AuditLog:
     """Traza encadenada sobre una conexión de ``gateway.db.connect``."""
 
     def __init__(
-        self, conn: sqlite3.Connection, detector: SensitiveDataDetector | None = None
+        self,
+        conn: sqlite3.Connection,
+        detector: SensitiveDataDetector | None = None,
+        *,
+        read_only: bool = False,
     ) -> None:
+        """``read_only=True`` (consultas del CLI, #48) no crea el esquema: en una conexión de
+        solo lectura, ``CREATE ... IF NOT EXISTS`` falla en algunas versiones de SQLite."""
         self.conn = conn
         self.detector = detector
         self._lock = threading.Lock()
-        conn.executescript(AUDIT_SCHEMA)
+        if not read_only:
+            conn.executescript(AUDIT_SCHEMA)
 
     def append(self, event: AuditEvent) -> AuditEntry:
         """Agrega la entrada al final de la cadena, en una transacción atómica."""
