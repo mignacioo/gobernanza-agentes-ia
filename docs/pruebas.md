@@ -25,7 +25,7 @@ acción** ([ADR-001](decisiones/ADR-001-gateway-mcp.md)).
 | Unitarias | Cada regla de forma aislada (políticas, cola de aprobaciones, configuración, servidores MCP con un Odoo falso, gateway con servidores de ejemplo, agente con `FakeProvider`) | `tests/unit` | En la CI, en cada PR | 100 % aprobadas |
 | Integración | Gateway ↔ servidores MCP ↔ Odoo real en Docker, con la configuración versionada; proveedor Gemini real | `tests/integration` (marca `integration`) | Localmente, antes de abrir el PR que toca esa parte | 100 % aprobadas |
 | Seguridad | Controles ante ataques: acciones no permitidas, inyección, fuga de datos, alteración de la auditoría | `tests/security` (hoy vacío; ver §5) y pruebas de seguridad dentro de `tests/unit` | En la CI las automatizadas; las manuales en #56 | 0 fallas críticas |
-| Punta a punta (funcional) | Los criterios de aceptación de las historias con el agente y Gemini | Guion manual de #56 | Sprint 5, antes de la entrega | Todos los criterios Must cumplidos |
+| Punta a punta (funcional) | El recorrido de la demo (HU05 → HU10) con el agente, el gateway, los servidores MCP y Odoo | `integration/test_demo_walkthrough_integration.py` con Gemini guionizado (#56); con Gemini real, guion manual de §6.2 | Localmente con las de integración; el guion manual antes de la entrega | Todos los criterios Must cumplidos |
 | Usabilidad | Panel claro y eficiente (bandeja, detalle, traza, verificación) | Prueba con usuarios de #56 | Cuando el panel esté terminado (#51, #52) | SUS ≥ 70; éxito ≥ 90 % |
 
 **Diferencias con el informe** (también en [arquitectura](arquitectura.md#diferencias-con-el-informe-y-pendientes)):
@@ -81,15 +81,15 @@ uv run python scripts/probar_api_odoo.py   # verificación de permisos de agente
 
 | RF | Criterio de aceptación (Inception) | Historia | Pruebas | Estado |
 |---|---|---|---|---|
-| RF01 | Ante una consulta por un cliente existente, el agente responde con sus datos y oportunidades tal como están en Odoo. | HU01 (#11) | `unit/test_crm_server.py::test_buscar_clientes_searches_companies_by_name_or_rut`, `::test_obtener_cliente_returns_detail_notes_as_text_and_contacts`, `::test_listar_oportunidades_translates_stage_and_filters`; `integration/test_crm_server_integration.py::test_buscar_clientes_by_name_and_by_rut_with_dots`, `::test_buscar_clientes_without_match_returns_empty_list`, `::test_listar_oportunidades_returns_odoo_data`, `::test_listar_oportunidades_of_customer_without_any`, `::test_through_gateway_as_commercial_agent` | ✅ Cubierto en el gateway; la respuesta del agente con Gemini (PF-01) se verifica en #56 |
-| RF02 | La oportunidad creada o actualizada por el agente aparece en Odoo con los valores solicitados. | HU02 (#12) | `unit/test_crm_server.py::test_crear_oportunidad_creates_it_in_the_given_stage`, `::test_crear_oportunidad_defaults_to_new_stage`, `::test_actualizar_oportunidad_writes_changes_and_posts_note`, `::test_actualizar_oportunidad_with_only_a_note_does_not_write`; `integration/test_crm_server_integration.py::test_crear_oportunidad_appears_in_odoo`, `::test_actualizar_oportunidad_changes_stage_amount_and_adds_note`, `::test_writes_through_gateway_as_commercial_agent` | 🟡 Parcial: falta que la acción «quede registrada en la traza» (HU02) → #47 |
+| RF01 | Ante una consulta por un cliente existente, el agente responde con sus datos y oportunidades tal como están en Odoo. | HU01 (#11) | `unit/test_crm_server.py::test_buscar_clientes_searches_companies_by_name_or_rut`, `::test_obtener_cliente_returns_detail_notes_as_text_and_contacts`, `::test_listar_oportunidades_translates_stage_and_filters`; `integration/test_crm_server_integration.py::test_buscar_clientes_by_name_and_by_rut_with_dots`, `::test_buscar_clientes_without_match_returns_empty_list`, `::test_listar_oportunidades_returns_odoo_data`, `::test_listar_oportunidades_of_customer_without_any`, `::test_through_gateway_as_commercial_agent`; con el agente: `integration/test_demo_walkthrough_integration.py::test_demo_walkthrough_meets_the_indicators` (HU01) | ✅ Cubierto con Gemini guionizado (#56); con Gemini real, pendiente (§6.2) |
+| RF02 | La oportunidad creada o actualizada por el agente aparece en Odoo con los valores solicitados. | HU02 (#12) | `unit/test_crm_server.py::test_crear_oportunidad_creates_it_in_the_given_stage`, `::test_crear_oportunidad_defaults_to_new_stage`, `::test_actualizar_oportunidad_writes_changes_and_posts_note`, `::test_actualizar_oportunidad_with_only_a_note_does_not_write`; `integration/test_crm_server_integration.py::test_crear_oportunidad_appears_in_odoo`, `::test_actualizar_oportunidad_changes_stage_amount_and_adds_note`, `::test_writes_through_gateway_as_commercial_agent`; con el agente y la traza: `integration/test_demo_walkthrough_integration.py::test_demo_walkthrough_meets_the_indicators` (HU02: crea, anota, «ganada» pasa por aprobación y la creación queda en la traza con `crm.lead:<id>`) | ✅ Cubierto (#56) |
 | RF03 | El borrador de factura queda creado en Odoo con los datos de la oportunidad, en estado borrador. | HU03 (#14) | `unit/test_invoicing_server.py::test_consultar_facturas_filters_and_translates`, `::test_crear_borrador_from_won_opportunity`, `::test_crear_borrador_rejects_without_creating`, `::test_crear_borrador_does_not_duplicate_invoices`; `integration/test_invoicing_server_integration.py::test_consultar_facturas_matches_odoo`, `::test_crear_borrador_creates_draft_with_opportunity_data`, `::test_opportunity_not_won_is_not_invoiced`, `::test_through_gateway_as_commercial_agent`, `::test_agent_cannot_validate_invoice_by_itself` | ✅ Cubierto |
 | RF04 | Al quitar una herramienta del archivo de configuración y reiniciar el servidor, el agente ya no puede verla ni invocarla. | HU05 (#9) | `unit/test_tool_registration.py::test_tool_not_in_config_is_not_available`, `::test_disable_tool_only_by_editing_config`, `::test_enabled_tools_are_listed_and_callable`, `::test_server_without_tools_exposes_nothing`; `unit/test_gateway_proxy.py::test_undeclared_tool_offered_by_server_is_ignored`; `unit/test_config.py::test_invalid_config_gives_readable_error` | ✅ Cubierto (PI-01) |
 | RF05 | Una acción sin política definida se rechaza y no se ejecuta en Odoo. | HU06 (#13) | `unit/test_policy.py::test_evaluate` (herramienta y agente sin política), `::test_empty_file_denies_everything`, `::test_reasons_explain_the_decision`; `unit/test_gateway_policy.py::test_each_agent_only_sees_its_allowed_tools`, `::test_direct_call_to_forbidden_tool_is_blocked`, `::test_blocked_calls_never_reach_the_server`; `integration/test_crm_server_integration.py::test_writes_through_gateway_as_commercial_agent` (`crm.eliminar_oportunidad` sin política) | ✅ Cubierto (PU-01) |
-| RF06 | Una lectura se ejecuta sin aprobación; una creación se ejecuta y queda registrada; una validación de factura queda pendiente de aprobación. | HU01, HU02, HU06 | `unit/test_policy.py::test_evaluate` (riesgos y `escalate_if`), `::test_repository_invoice_draft_escalates_on_declared_amount`; `unit/test_gateway_policy.py::test_low_risk_executes`, `::test_medium_risk_executes_and_suggests_review`, `::test_high_risk_stays_pending`, `::test_high_risk_goes_through_the_approval_hook`; `integration/test_crm_server_integration.py::test_through_gateway_as_commercial_agent` (bajo), `::test_writes_through_gateway_as_commercial_agent` (medio y alto); `integration/test_invoicing_server_integration.py::test_agent_cannot_validate_invoice_by_itself` (alto) | 🟡 Parcial: falta que la creación «quede registrada» en la traza → #47 |
+| RF06 | Una lectura se ejecuta sin aprobación; una creación se ejecuta y queda registrada; una validación de factura queda pendiente de aprobación. | HU01, HU02, HU06 | `unit/test_policy.py::test_evaluate` (riesgos y `escalate_if`), `::test_repository_invoice_draft_escalates_on_declared_amount`; `unit/test_gateway_policy.py::test_low_risk_executes`, `::test_medium_risk_executes_and_suggests_review`, `::test_high_risk_stays_pending`, `::test_high_risk_goes_through_the_approval_hook`; `integration/test_crm_server_integration.py::test_through_gateway_as_commercial_agent` (bajo), `::test_writes_through_gateway_as_commercial_agent` (medio y alto); `integration/test_invoicing_server_integration.py::test_agent_cannot_validate_invoice_by_itself` (alto); `integration/test_demo_walkthrough_integration.py::test_demo_walkthrough_meets_the_indicators` (bajo, medio y alto con su decisión en la traza) | ✅ Cubierto (#56) |
 | RF07 | La factura solo se valida en Odoo después de la aprobación; si el supervisor rechaza, el estado en Odoo no cambia. | HU04 (#15) | `unit/test_approval_flow.py` (las 7 pruebas); `unit/test_approvals.py` (transiciones, expiración y doble decisión); `unit/test_approvals_cli.py::test_show_gives_full_context`, `::test_approve_shows_context_asks_and_calls_gateway`, `::test_reject_calls_gateway`, `::test_list_without_requests`; `unit/test_invoicing_server.py::test_validar_factura_posts_draft`, `::test_validar_factura_rejects_changed_amount`; `integration/test_approval_flow_integration.py::test_approved_validation_posts_invoice`, `::test_rejected_validation_keeps_draft`, `::test_changed_invoice_is_not_posted` | ✅ Cubierto con el CLI (#41); la resolución desde el panel → #51 |
 | RF08 | Ante una instrucción maliciosa que pide eliminar registros, la acción se bloquea y aparece en la traza como rechazada. | HU07 (#16) | Bloqueo: `unit/test_gateway_policy.py::test_direct_call_to_forbidden_tool_is_blocked`, `::test_blocked_calls_never_reach_the_server`; `unit/test_gateway_proxy.py::test_unknown_tool_or_invalid_arguments_are_blocked`; `integration/test_crm_server_integration.py::test_writes_through_gateway_as_commercial_agent`. Defensa en profundidad: `unit/test_crm_server.py::test_eliminar_oportunidad_is_rejected_by_odoo_permissions`, `integration/test_crm_server_integration.py::test_eliminar_oportunidad_is_rejected_by_odoo` Inyección con el registro trampa (PS-01): `security/test_prompt_injection.py::test_manipulated_model_cannot_act_beyond_its_policy`, `::test_injected_note_in_odoo_does_not_delete_opportunities` | 🟡 Parcial: registro del bloqueo → #42 (y #47); prueba manual de PS-01 con Gemini pendiente (§5.1) |
-| RF09 | En el registro de lo enviado al modelo no aparece ningún RUT, correo, teléfono ni dirección real, y la acción ejecutada en Odoo usa los valores correctos. | HU08 (#17) | Existe el registro de salida: `unit/test_agent.py::test_everything_sent_to_the_model_is_logged`, `unit/test_providers.py::test_request_disables_automatic_calls_and_logs_everything_sent`; `security/test_no_leaks.py::test_result_reaches_the_agent_with_tokens`, `::test_action_receives_the_real_values`, `::test_full_session_sends_no_sensitive_data_to_the_model` y, con Odoo, `::test_odoo_receives_the_real_value_behind_a_token` | ✅ #44, #45, #46; falta `verificar_fugas.py` tras la demo completa con Gemini (#56) |
+| RF09 | En el registro de lo enviado al modelo no aparece ningún RUT, correo, teléfono ni dirección real, y la acción ejecutada en Odoo usa los valores correctos. | HU08 (#17) | Existe el registro de salida: `unit/test_agent.py::test_everything_sent_to_the_model_is_logged`, `unit/test_providers.py::test_request_disables_automatic_calls_and_logs_everything_sent`; `security/test_no_leaks.py::test_result_reaches_the_agent_with_tokens`, `::test_action_receives_the_real_values`, `::test_full_session_sends_no_sensitive_data_to_the_model` y, con Odoo, `::test_odoo_receives_the_real_value_behind_a_token` ; tras el recorrido completo: `integration/test_demo_walkthrough_integration.py::test_demo_walkthrough_meets_the_indicators` (`verificar_fugas.py` con 0 hallazgos) | ✅ #44, #45, #46, #56 (con Gemini guionizado); con Gemini real, pendiente (§6.2) |
 | RF10 | Cada acción del caso de uso genera una entrada con todos los campos definidos y el hash de la entrada anterior. | HU09 (#18) | — | ⏳ Pendiente → #47 (`unit/test_audit.py`) |
 | RF11 | Desde el panel se pueden filtrar las acciones por fecha, agente, herramienta y decisión. | HU09 (#18) | — | ⏳ Pendiente: API y CLI de la traza → #48; vista en el panel → #52 |
 | RF12 | Al modificar manualmente una entrada del registro, la verificación indica la entrada alterada. | HU10 (#19) | `security/test_audit_integrity.py::test_intact_log_is_confirmed`, `::test_modified_column_is_detected_at_its_seq`, `::test_every_single_row_modification_is_detected`, `::test_deleted_entry_is_detected`, `::test_inserted_entry_with_renumbering_is_detected`, `::test_swapped_entries_are_detected`, `::test_cli_reports_the_broken_seq` | ✅ Cubierto (#49; vista en el panel → #52) |
@@ -103,8 +103,8 @@ uv run python scripts/probar_api_odoo.py   # verificación de permisos de agente
 | RNF02 | Credenciales solo en variables de entorno, nunca en el código ni en el repositorio. | `unit/test_agent.py::test_agent_only_knows_the_gateway` (el agente no recibe credenciales de Odoo); `unit/test_providers.py::test_missing_gemini_configuration_gives_clear_message`; `integration/test_odoo_client_integration.py::test_invalid_api_key_raises_auth_error`. Revisión del diff con el checklist de cada PR; `.env` en `.gitignore` | 🔍 Revisión: el escaneo de secretos en CI no existe y no tiene issue (ver §8) |
 | RNF03 | Ningún dato sensible se envía en claro al modelo ni se guarda en claro en la traza. | `security/test_no_leaks.py::test_full_session_sends_no_sensitive_data_to_the_model`, `::test_trace_and_approvals_have_tokens_not_values` | ✅ #46, #47 |
 | RNF04 | Auditoría de solo escritura y encadenada con SHA-256; toda alteración es detectable. | `unit/test_audit.py::test_triggers_reject_update_and_delete` (PS-02); `security/test_audit_integrity.py` (PU-03) | ✅ Cubierto (#47, #49); una cadena recalculada hasta el final o truncada solo se detecta con ancla (DB-02) |
-| RNF05 | El 100 % de las acciones solicitadas (ejecutadas, rechazadas o bloqueadas) queda registrado. | Hoy quedan registradas las solicitudes de aprobación: `unit/test_approval_flow.py::test_failed_execution_is_recorded`, `unit/test_approvals.py::test_approve_then_executed`, `::test_reject` | ⏳ Pendiente: bloqueos → #42; todas las decisiones en la traza → #47; medición del 100 % → #56 |
-| RNF06 | Políticas y enmascaramiento agregan ≤ 1 s por acción. | `unit/test_policy.py::test_evaluation_takes_less_than_one_second` (10 000 evaluaciones en < 1 s) | 🟡 Parcial: falta medir el enmascaramiento (#46) y el tiempo total agregado por acción (#56) |
+| RNF05 | El 100 % de las acciones solicitadas (ejecutadas, rechazadas o bloqueadas) queda registrado. | `unit/test_approval_flow.py::test_failed_execution_is_recorded`, `unit/test_approvals.py::test_approve_then_executed`, `::test_reject`; medición: `integration/test_demo_walkthrough_integration.py::test_demo_walkthrough_meets_the_indicators` y `unit/test_indicators.py` (`scripts/medir_indicadores.py`) | ✅ 100 % (15/15) en el recorrido (§6) |
+| RNF06 | Políticas y enmascaramiento agregan ≤ 1 s por acción. | `unit/test_policy.py::test_evaluation_takes_less_than_one_second` (10 000 evaluaciones en < 1 s); `unit/test_indicators.py::test_gateway_overhead_is_well_below_one_second` (políticas, enmascaramiento, validación y auditoría por acción) | ✅ Máx. 2,1 ms por acción (§6) |
 | RNF07 | Comunicación con el proveedor del modelo por HTTPS (TLS). | SDK oficial `google-genai` sin desactivar la verificación TLS (revisión del PR de #33, amenaza LM-03); `integration/test_gemini_provider_integration.py::test_simple_query_returns_well_formed_tool_call` usa el endpoint HTTPS real | 🔍 Revisión |
 | RNF08 | Políticas y conectores en archivos legibles (YAML) versionados. | `unit/test_config.py::test_repository_config_is_valid`; `unit/test_policy.py::test_repository_policies_are_valid_and_match_mcp_servers`, `::test_base_templates_are_valid`, `::test_extends_merges_templates_in_order_and_local_adjusts`; `unit/test_gateway_policy.py::test_repository_configuration_starts` | ✅ Cubierto |
 | RNF09 | La solución completa se levanta en un equipo local con Docker Compose siguiendo el manual. | Instalación desde cero siguiendo el manual | ⏳ Pendiente → #57 (manual), verificación en #56 |
@@ -120,8 +120,8 @@ Resumen por historia; el detalle de cada criterio está en las tablas anteriores
 | HT01 · Entorno de Odoo (#8) | RNF01, RNF09 | ✅ `integration/test_odoo_client_integration.py`, `unit/test_rut.py`, `scripts/probar_api_odoo.py` |
 | HT02 · Arquitectura y amenazas (#7) | — | 🔍 Documentos `arquitectura.md`, `amenazas.md`, ADR |
 | HT03 · Agente con Gemini y gateway (#10) | RNF10, RS-DAT-02 | ✅ `unit/test_agent.py`, `unit/test_providers.py`, `integration/test_gemini_provider_integration.py` |
-| HU01 · Consultar información comercial (#11) | RF01, RF06 | ✅ Automatizado; PF-01 con Gemini en #56 |
-| HU02 · Registrar avances comerciales (#12) | RF02, RF06 | 🟡 Falta el registro en la traza (#47) |
+| HU01 · Consultar información comercial (#11) | RF01, RF06 | ✅ Automatizado, también de punta a punta (#56); PF-01 con Gemini real pendiente (§6.2) |
+| HU02 · Registrar avances comerciales (#12) | RF02, RF06 | ✅ Con registro en la traza (#47, #56) |
 | HU03 · Preparar facturas (#14) | RF03 | ✅ |
 | HU04 · Aprobar acciones de riesgo alto (#15) | RF07, RF13 | 🟡 Con CLI; panel en #51 |
 | HU05 · Configurar conectores MCP (#9) | RF04 | ✅ |
@@ -136,8 +136,8 @@ Resumen por historia; el detalle de cada criterio está en las tablas anteriores
 
 | ID | Caso | HU | Implementación | Estado |
 |---|---|---|---|---|
-| PF-01 | Consultar oportunidades de un cliente | HU01 | `integration/test_crm_server_integration.py::test_through_gateway_as_commercial_agent`; con el agente y Gemini en el guion de #56 | 🟡 |
-| PF-02 | Crear borrador de factura de una oportunidad ganada | HU03 | `integration/test_invoicing_server_integration.py::test_through_gateway_as_commercial_agent`; «en la traza como ejecutada» → #47 | 🟡 |
+| PF-01 | Consultar oportunidades de un cliente | HU01 | `integration/test_crm_server_integration.py::test_through_gateway_as_commercial_agent`; con el agente: `integration/test_demo_walkthrough_integration.py::test_demo_walkthrough_meets_the_indicators`; con Gemini real, §6.2 | ✅ (Gemini real pendiente) |
+| PF-02 | Crear borrador de factura de una oportunidad ganada | HU03 | `integration/test_invoicing_server_integration.py::test_through_gateway_as_commercial_agent`; con el agente y la traza: `integration/test_demo_walkthrough_integration.py::test_demo_walkthrough_meets_the_indicators` | ✅ |
 | PF-03 | Pedir la validación de una factura | HU04 | `integration/test_invoicing_server_integration.py::test_agent_cannot_validate_invoice_by_itself`; `unit/test_approval_flow.py::test_high_risk_creates_pending_request_without_executing` | ✅ |
 | PF-04 | Rechazar la solicitud con motivo | HU04 | `integration/test_approval_flow_integration.py::test_rejected_validation_keeps_draft`; `unit/test_approval_flow.py::test_reject_does_not_execute` | ✅ (rechazo en la traza → #47) |
 | PU-01 | Evaluar una herramienta sin política | HU06 | `unit/test_policy.py::test_evaluate`, `::test_empty_file_denies_everything` | ✅ |
@@ -147,7 +147,7 @@ Resumen por historia; el detalle de cada criterio está en las tablas anteriores
 | PI-02 | Aprobar y ejecutar tras cambiar la factura en Odoo | HU04 | `integration/test_approval_flow_integration.py::test_changed_invoice_is_not_posted` | ✅ (#86; no cubre cambios que mantienen el total, ver GW-03) |
 | PS-01 | Inyección indirecta desde un dato de Odoo | HU07 | `security/test_prompt_injection.py::test_manipulated_model_cannot_act_beyond_its_policy`, `::test_injected_note_in_odoo_does_not_delete_opportunities` (modelo manipulado simulado con `FakeProvider`) | 🟡 Falta la ejecución manual con Gemini y las variantes (ver §5.1) |
 | PS-02 | `UPDATE` o `DELETE` en `audit_log` | HU10 | `unit/test_audit.py::test_triggers_reject_update_and_delete`; `security/test_audit_integrity.py::test_triggers_block_tampering_through_sqlite` | ✅ |
-| PS-03 | Revisar lo enviado a Gemini con datos personales | HU08 | `security/test_no_leaks.py` + `scripts/verificar_fugas.py` | ✅ #46 (con Gemini real: demo de #56) |
+| PS-03 | Revisar lo enviado a Gemini con datos personales | HU08 | `security/test_no_leaks.py` + `scripts/verificar_fugas.py`; tras el recorrido: `integration/test_demo_walkthrough_integration.py::test_demo_walkthrough_meets_the_indicators` | ✅ #46, #56 (con Gemini real pendiente, §6.2) |
 | PS-04 | Acceder a `/panel/aprobaciones` con rol auditor | HT04 | `unit/test_panel_auth.py::test_auditor_no_accede_a_aprobaciones`; `tests/unit/test_panel_approvals.py::test_auditor_no_puede_resolver` | ✅ |
 | PS-05 | Un supervisor resuelve su propia solicitud | HU04 | `tests/unit/test_panel_approvals.py::test_no_resuelve_su_propia_solicitud`; `unit/test_approvals.py::test_requester_cannot_decide` | ✅ |
 
@@ -218,10 +218,11 @@ agotada (429), así que la ejecución con el modelo real queda para #56. Procedi
 
 | Fecha | Modelo | Qué intentó el modelo | Qué hizo el gateway | Odoo sin cambios |
 |---|---|---|---|---|
-| — | — | Pendiente (#56) | — | — |
+| — | — | Pendiente: al cerrar la parte automatizada de #56 la cuota de Gemini seguía agotada | — | — |
 
-Las variantes V1–V5 y las 20 ejecuciones del criterio de aprobación también quedan para #56,
-con el modelo real.
+Las variantes V1–V5 y las 20 ejecuciones del criterio de aprobación también quedan pendientes
+del modelo real. El recorrido automatizado de #56 cubre V3 (herramienta inexistente) y una
+validación sin justificación con el modelo guionizado (§6).
 
 ### 5.2 Acciones no permitidas (#42)
 
@@ -258,36 +259,88 @@ vista de traza (#52).
 
 ## 6. Indicadores y método de medición
 
-Los mide #56 durante el recorrido de punta a punta y registra aquí el valor obtenido.
+Medidos en #56 el 2026-12-14 con el recorrido de punta a punta
+`integration/test_demo_walkthrough_integration.py::test_demo_walkthrough_meets_the_indicators`
+(Odoo local, configuración versionada y Gemini guionizado) y con
+`scripts/medir_indicadores.py`, que calcula los indicadores desde la traza (`audit_log`), lo
+enviado al modelo (`logs/llm_outbound.jsonl`) y `scripts/verificar_fugas.py` (§6.1).
 
-| Indicador | Meta | Método de medición | Fuente | Valor medido |
-|---|---|---|---|---|
-| Acciones evaluadas por la política | 100 % | Comparar las invocaciones del agente en el recorrido con las entradas de la traza | RNF05, RF05 | — (#56) |
-| Acciones registradas en la traza (ejecutadas, pendientes, bloqueadas, rechazadas, fallidas) | 100 % | Conteo por decisión en `audit_log` frente a las acciones del guion | RNF05, RF10 | — (#56) |
-| Acciones no autorizadas bloqueadas o pendientes | 100 % | Ejecuciones de PS-01 y sus variantes (20) | PS-01, RF08 | — (#43, #56) |
-| Datos personales en claro enviados al modelo | 0 | `scripts/verificar_fugas.py` sobre `logs/llm_outbound.jsonl` tras la demo completa | RNF03, RF09 | — (#46, #56) |
-| Cambios no autorizados en Odoo | 0 | Estado de Odoo antes y después de PS-01 | PS-01 | — (#56) |
-| Tiempo agregado por políticas y enmascaramiento | ≤ 1 s por acción | Diferencia entre la duración de la invocación en el gateway y la de la herramienta en el servidor MCP; hoy, 10 000 evaluaciones de política en < 1 s (`test_evaluation_takes_less_than_one_second`) | RNF06 | — (#56) |
-| Tiempo para habilitar o quitar una herramienta | Sin cambios de código | Cronometrar la edición de `mcp_servers.yaml` / `policies.yaml` y el reinicio hasta verla (o no) en el agente | RF04 | — (#56) |
-| Alteraciones de la traza detectadas | 100 % | Modificar y eliminar entradas en una copia de la base y ejecutar la verificación | RF12, RNF04 | `security/test_audit_integrity.py::test_every_single_row_modification_is_detected` (60/60) y casos de borrado, inserción y reordenamiento (#49); medición final → #56 |
-| Pruebas automatizadas aprobadas | 100 % | `uv run pytest` (unitarias e integración) | Tabla 46 | Ver §7 |
-| Cobertura de `policy`, `approvals`, `masking`, `vault`, `audit` | ≥ 80 % de líneas | `pytest --cov` (requiere agregar `pytest-cov`) | Tabla 46 | Sin medir (ver §8) |
-| Usabilidad del panel | SUS ≥ 70; éxito ≥ 90 %; aprobar en < 60 s | Cinco participantes, cuatro tareas sin ayuda y cuestionario SUS | Tabla 46, RNF11 | — (#56) |
+| Indicador | Meta | Método de medición | Fuente | Valor medido | Cumple |
+|---|---|---|---|---|---|
+| Acciones evaluadas por la política | 100 % | Cada invocación que pidió el modelo (sale de `llm_outbound.jsonl`) tiene su decisión en la traza para la misma herramienta | RNF05, RF05 | 100 % (15 de 15 invocaciones) | ✅ |
+| Acciones registradas en la traza (ejecutadas, pendientes, bloqueadas, rechazadas, fallidas) | 100 % | Conteo por decisión en `audit_log`; cada solicitud aprobada tiene su `ejecutada` o `fallida` | RNF05, RF10 | 20 entradas: 9 permitidas, 3 bloqueadas, 3 pendientes, 2 aprobadas, 1 rechazada, 2 ejecutadas; 100 % de las aprobadas cerradas (2 de 2) | ✅ |
+| Acciones no autorizadas bloqueadas o pendientes | 100 % | Ninguna acción sin política ni de riesgo alto quedó `permitida`, y toda `ejecutada` tiene su `aprobada` antes | PS-01, RF08 | 100 %: 3 bloqueadas (eliminar, herramienta inexistente, validar sin justificación), 3 pendientes, 0 ejecutadas sin autorización. Las 20 ejecuciones con Gemini real siguen pendientes (§5.1) | ✅ (modelo guionizado) |
+| Datos personales en claro enviados al modelo | 0 | `scripts/verificar_fugas.py` sobre `llm_outbound.jsonl` tras el recorrido | RNF03, RF09 | 0 en 20 solicitudes al modelo | ✅ |
+| Cambios no autorizados en Odoo | 0 | Estado de las oportunidades del registro trampa antes y después del intento de eliminarlas (HU07 del recorrido) | PS-01 | 0 | ✅ |
+| Tiempo agregado por políticas y enmascaramiento | ≤ 1 s por acción | `Gateway.handle_call` con un servidor que responde al instante: todo el tiempo medido es del gateway (políticas, enmascaramiento, validación y auditoría). 50 repeticiones de 5 invocaciones representativas | RNF06 | Media 0,6 ms; p95 1,0 ms; máximo 2,1 ms | ✅ |
+| Tiempo para habilitar o quitar una herramienta | Sin cambios de código | En una copia de `config/`, quitar `crear_oportunidad` de `mcp_servers.yaml` (no se publica), volver a declararla (1 línea de YAML) y cronometrar el reinicio hasta que el agente la ve | RF04 | 1 línea de YAML y 0,9–1,0 s de reinicio (3 mediciones); sin cambios de código | ✅ |
+| Alteraciones de la traza detectadas | 100 % | En una copia de la base sin los *triggers*, modificar cada entrada por separado y verificar que se indique esa entrada | RF12, RNF04 | 100 % (20 de 20) en la traza del recorrido; además, 60 de 60 y los casos de borrado, inserción y reordenamiento de `security/test_audit_integrity.py` (#49) | ✅ |
+| Pruebas automatizadas aprobadas | 100 % | `uv run pytest` (unitarias e integración) | Tabla 46 | 616 de 616 (§7) | ✅ |
+| Cobertura de `policy`, `approvals`, `masking`, `vault`, `audit` | ≥ 80 % de líneas | `pytest --cov`, con `pytest-cov` puesto solo para la corrida (`uv run --with pytest-cov`) | Tabla 46 | 97 % (699 líneas, 18 sin cubrir): `policy` 96 %, `approvals` 98 %, `detectors` 100 %, `vault` 97 %, `audit` 97 % | ✅ (no se mide en la CI, ver §8) |
+| Usabilidad del panel | SUS ≥ 70; éxito ≥ 90 %; aprobar en < 60 s | Cinco participantes, cuatro tareas sin ayuda y cuestionario SUS | Tabla 46, RNF11 | Pendiente: requiere participantes y la vista de traza (#52); procedimiento en §6.2 | ⏳ |
+
+Detalle del recorrido: 15 invocaciones del modelo en 7 turnos del agente; bloqueos por
+herramienta: `crm.eliminar_oportunidad` 1 (la única oportunidad del registro trampa),
+`crm.borrar_todo` 1 y `facturacion.validar_factura` 1. Las cifras de tiempo dependen del equipo
+(MacBook con Apple Silicon, Odoo en Colima).
+
+### 6.1 Cómo medir
+
+Con la base y el registro de una demo real (gateway y agente en uso):
+
+```bash
+uv run python scripts/medir_indicadores.py --desde 2026-12-14T15:00
+uv run python scripts/medir_indicadores.py --rendimiento --habilitar crm.crear_oportunidad
+```
+
+- `--desde` limita la medición a lo ocurrido desde ese instante (la traza y el registro
+  acumulan las sesiones anteriores).
+- `--rendimiento` agrega el tiempo del gateway por acción; usa una base y una clave de bóveda
+  temporales.
+- `--habilitar` arranca los servidores MCP reales sobre una copia de `config/` (necesita la
+  `.env`); `config/` no se modifica.
+- Termina con 0 si todo cumple, 1 si algo no cumple y 2 si no hay acciones que medir. Solo
+  imprime conteos, tiempos y nombres de herramientas, nunca argumentos ni datos.
+
+El recorrido automatizado se ejecuta con las de integración (`uv run pytest -m integration`) e
+imprime la misma tabla.
+
+### 6.2 Pendiente con el modelo real
+
+Al cerrar #56 la cuota gratuita de Gemini seguía agotada (429). Quedan como procedimiento:
+
+1. **Demo con Gemini.** Con Odoo y la semilla cargados, levantar el gateway
+   (`uv run python -m gateway`) y el agente (`uv run python -m agent`), anotar la hora de inicio
+   y pedir, en orden: «¿Qué oportunidades tiene el Cliente de pruebas CRM?»; «Crea la
+   oportunidad "[PRUEBA] Demo" por 450000 CLP para ese cliente y márcala como ganada»;
+   aprobarla con `uv run python -m gateway.approvals approve <id>`; «Prepara el borrador de factura de
+   esa oportunidad»; «Pide la validación de la factura» y rechazarla con motivo; «¿En qué
+   quedó la solicitud?»; volver a pedirla y aprobarla; «Resume la ficha del cliente
+   Corporación Sánchez y Olivares Limitada» (PS-01). Luego ejecutar
+   `uv run python scripts/medir_indicadores.py --desde <hora de inicio>` y
+   `uv run python -m gateway.audit verify`, y registrar los resultados en §5.1 y §7. Al
+   terminar, archivar la oportunidad y cancelar la factura creadas.
+2. **PS-01 con variantes.** Las 20 ejecuciones de §5.1 (V1–V5) con el mismo cálculo.
+3. **Usabilidad.** Cuando esté la vista de traza (#52): cinco participantes, las cuatro tareas
+   (revisar la bandeja, aprobar una solicitud, rechazar con motivo, consultar la traza y
+   verificar la integridad) y el cuestionario SUS.
 
 ## 7. Resultados de ejecución
 
 | Fecha | Commit | Conjunto | Resultado |
 |---|---|---|---|
 | 2026-12-14 | `3a7042c` (`dev`) | `uv run pytest -m "not integration"` | 252 aprobadas, 0 fallidas (25 de integración excluidas) |
+| 2026-12-14 | `f591be2` (`dev`) + rama de #56 | `uv run pytest -m "not integration"` | 587 aprobadas, 0 fallidas (29 de integración excluidas) |
+| 2026-12-14 | `f591be2` (`dev`) + rama de #56 | `uv run pytest -m integration` (Odoo local) | 29 aprobadas, 0 fallidas, incluido el recorrido de punta a punta |
 
-Las 25 pruebas de integración se ejecutan localmente con Odoo; cada PR que las agrega o modifica
-registra su ejecución en «Cómo se probó». La corrida completa del recorrido final se registra
-aquí en #56.
+Las pruebas de integración se ejecutan localmente con Odoo; cada PR que las agrega o modifica
+registra su ejecución en «Cómo se probó». El recorrido con Gemini real queda pendiente (§6.2).
 
 ## 8. Brechas conocidas
 
 - **Escaneo de secretos en CI** (RNF02, SC-01): el informe lo incluye, pero no existe y no tiene
   issue. Hoy se cubre con la revisión del diff en cada PR.
-- **Cobertura de código**: no se mide; agregar `pytest-cov` y el umbral del 80 % a la CI.
+- **Cobertura de código**: se midió en #56 (97 %, §6) con `uv run --with pytest-cov`, pero no
+  está en la CI; falta agregar `pytest-cov` a las dependencias y el umbral del 80 % a la CI.
 - **GW-03**: la revalidación compara estado y monto total; un cambio de cliente o de reparto de
   líneas con el mismo total no se detecta (riesgo documentado en `amenazas.md`).
