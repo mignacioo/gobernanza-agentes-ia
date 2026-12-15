@@ -277,9 +277,9 @@ enviado al modelo (`logs/llm_outbound.jsonl`) y `scripts/verificar_fugas.py` (§
 | Tiempo agregado por políticas y enmascaramiento | ≤ 1 s por acción | `Gateway.handle_call` con un servidor que responde al instante: todo el tiempo medido es del gateway (políticas, enmascaramiento, validación y auditoría). 50 repeticiones de 5 invocaciones representativas | RNF06 | Media 0,6 ms; p95 1,0 ms; máximo 2,1 ms | ✅ |
 | Tiempo para habilitar o quitar una herramienta | Sin cambios de código | En una copia de `config/`, quitar `crear_oportunidad` de `mcp_servers.yaml` (no se publica), volver a declararla (1 línea de YAML) y cronometrar el reinicio hasta que el agente la ve | RF04 | 1 línea de YAML y 0,9–1,0 s de reinicio (3 mediciones); sin cambios de código | ✅ |
 | Alteraciones de la traza detectadas | 100 % | En una copia de la base sin los *triggers*, modificar cada entrada por separado y verificar que se indique esa entrada | RF12, RNF04 | 100 % (20 de 20) en la traza del recorrido; además, 60 de 60 y los casos de borrado, inserción y reordenamiento de `security/test_audit_integrity.py` (#49) | ✅ |
-| Pruebas automatizadas aprobadas | 100 % | `uv run pytest` (unitarias e integración) | Tabla 46 | 616 de 616 (§7) | ✅ |
+| Pruebas automatizadas aprobadas | 100 % | `uv run pytest` (unitarias e integración) | Tabla 46 | 656 de 656 (§7) | ✅ |
 | Cobertura de `policy`, `approvals`, `masking`, `vault`, `audit` | ≥ 80 % de líneas | `pytest --cov`, con `pytest-cov` puesto solo para la corrida (`uv run --with pytest-cov`) | Tabla 46 | 97 % (699 líneas, 18 sin cubrir): `policy` 96 %, `approvals` 98 %, `detectors` 100 %, `vault` 97 %, `audit` 97 % | ✅ (no se mide en la CI, ver §8) |
-| Usabilidad del panel | SUS ≥ 70; éxito ≥ 90 %; aprobar en < 60 s | Cinco participantes, cuatro tareas sin ayuda y cuestionario SUS | Tabla 46, RNF11 | Pendiente: requiere participantes y la vista de traza (#52); procedimiento en §6.2 | ⏳ |
+| Usabilidad del panel | SUS ≥ 70; éxito ≥ 90 %; aprobar en < 60 s | Cinco participantes, cuatro tareas sin ayuda y cuestionario SUS | Tabla 46, RNF11 | Pendiente: requiere cinco participantes (el panel ya está completo con #51 y #52); procedimiento en §6.2 | ⏳ |
 
 Detalle del recorrido: 15 invocaciones del modelo en 7 turnos del agente; bloqueos por
 herramienta: `crm.eliminar_oportunidad` 1 (la única oportunidad del registro trampa),
@@ -323,7 +323,7 @@ Al cerrar #56 la cuota gratuita de Gemini seguía agotada (429). Quedan como pro
    `uv run python -m gateway.audit verify`, y registrar los resultados en §5.1 y §7. Al
    terminar, archivar la oportunidad y cancelar la factura creadas.
 2. **PS-01 con variantes.** Las 20 ejecuciones de §5.1 (V1–V5) con el mismo cálculo.
-3. **Usabilidad.** Cuando esté la vista de traza (#52): cinco participantes, las cuatro tareas
+3. **Usabilidad.** Con el panel completo (#50, #51, #52): cinco participantes, las cuatro tareas
    (revisar la bandeja, aprobar una solicitud, rechazar con motivo, consultar la traza y
    verificar la integridad) y el cuestionario SUS.
 
@@ -332,8 +332,8 @@ Al cerrar #56 la cuota gratuita de Gemini seguía agotada (429). Quedan como pro
 | Fecha | Commit | Conjunto | Resultado |
 |---|---|---|---|
 | 2026-12-14 | `3a7042c` (`dev`) | `uv run pytest -m "not integration"` | 252 aprobadas, 0 fallidas (25 de integración excluidas) |
-| 2026-12-14 | `f591be2` (`dev`) + rama de #56 | `uv run pytest -m "not integration"` | 587 aprobadas, 0 fallidas (29 de integración excluidas) |
-| 2026-12-14 | `f591be2` (`dev`) + rama de #56 | `uv run pytest -m integration` (Odoo local) | 29 aprobadas, 0 fallidas, incluido el recorrido de punta a punta |
+| 2026-12-14 | `bb970b5` (`dev`) + rama de #56 | `uv run pytest -m "not integration"` | 627 aprobadas, 0 fallidas (29 de integración excluidas) |
+| 2026-12-14 | `bb970b5` (`dev`) + rama de #56 | `uv run pytest -m integration` (Odoo local) | 29 aprobadas, 0 fallidas, incluido el recorrido de punta a punta |
 
 Las pruebas de integración se ejecutan localmente con Odoo; cada PR que las agrega o modifica
 registra su ejecución en «Cómo se probó». El recorrido con Gemini real queda pendiente (§6.2).
