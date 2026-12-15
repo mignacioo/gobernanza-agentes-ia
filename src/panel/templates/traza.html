@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Traza · Panel de gobernanza{% endblock %}
+{% block main_class %} class="ancho"{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Traza de auditoría</h1>
+
+  <form method="get" action="{{ url_for('audit') }}" class="filtros">
+    <label>Desde (UTC) <input type="text" name="desde" value="{{ values.desde }}" placeholder="AAAA-MM-DD"></label>
+    <label>Hasta (UTC) <input type="text" name="hasta" value="{{ values.hasta }}" placeholder="AAAA-MM-DD"></label>
+    <label>Agente <input type="text" name="agente" value="{{ values.agente }}"></label>
+    <label>Herramienta <input type="text" name="herramienta" value="{{ values.herramienta }}"></label>
+    <label>Decisión
+      <select name="decision">
+        <option value="">(todas)</option>
+        {% for decision in decisions %}
+        <option value="{{ decision }}"{% if values.decision == decision %} selected{% endif %}>{{ decision }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Filtrar</button>
+    <a href="{{ url_for('audit') }}">Limpiar</a>
+  </form>
+
+  <form method="post" action="{{ verify_url }}" class="filtros">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
+    <label>Ancla (opcional) <input type="text" name="ancla" value="{{ anchor }}" placeholder="SEQ:HASH"></label>
+    <button type="submit">Verificar integridad</button>
+  </form>
+
+  {% if verification %}
+  {% if verification.ok %}
+  <p class="ok" role="status"><strong>Traza íntegra.</strong> {{ verification.detail }}
+    {% if verification.last_hash %}<br>Ancla para la próxima verificación:
+    <code>{{ verification.checked }}:{{ verification.last_hash }}</code>{% endif %}</p>
+  {% else %}
+  <p class="error" role="alert"><strong>TRAZA ALTERADA{% if verification.first_broken_seq %}
+    desde la entrada {{ verification.first_broken_seq }}{% endif %}.</strong>
+    {{ verification.detail }} Entradas confirmadas antes del corte: {{ verification.checked }}.</p>
+  {% endif %}
+  {% endif %}
+
+  {% if error %}
+  <p class="error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  {% if rows %}
+  <p>{{ total }} entradas · página {{ page }} de {{ pages }} ·
+    <a href="{{ csv_url }}">Exportar a CSV</a></p>
+  <table>
+    <thead>
+      <tr>
+        <th>Seq</th><th>Fecha (UTC)</th><th>Agente</th><th>Herramienta</th><th>Riesgo</th>
+        <th>Decisión</th><th>Motivo</th><th>Aprobador</th><th>Argumentos</th><th>Registros Odoo</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td title="hash {{ row.hash }}">{{ row.seq }}</td>
+        <td>{{ row.fecha }}</td>
+        <td>{{ row.agente }}</td>
+        <td>{{ row.herramienta }}</td>
+        <td><span class="riesgo-{{ row.riesgo }}">{{ row.riesgo }}</span></td>
+        <td>{{ row.decision }}</td>
+        <td>{{ row.motivo }}</td>
+        <td>{{ row.aprobador or "-" }}</td>
+        <td><code>{{ row.argumentos }}</code></td>
+        <td>{{ row.registros_odoo | join(", ") or "-" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p>
+    {% if prev_url %}<a href="{{ prev_url }}">« Anterior</a>{% endif %}
+    {% if next_url %}<a href="{{ next_url }}">Siguiente »</a>{% endif %}
+  </p>
+  {% elif not error %}
+  <p>{% if values %}No hay entradas que cumplan el filtro.{% else %}No hay entradas en la traza.{% endif %}</p>
+  {% endif %}
+</div>
+{% endblock %}
