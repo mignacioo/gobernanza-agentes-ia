@@ -26,6 +26,11 @@
     textarea { width: 100%; box-sizing: border-box; }
     .riesgo-alto { color: #b42318; font-weight: 600; }
     .riesgo-medio { color: #b54708; }
+    main.ancho { max-width: 96rem; }
+    .ok { color: #027a48; }
+    .filtros { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: end; }
+    .filtros label { margin-top: 0; }
+    td code { word-break: break-all; }
   </style>
 </head>
 <body>
@@ -41,7 +46,7 @@
     </span>
     {% endif %}
   </header>
-  <main>
+  <main{% block main_class %}{% endblock %}>
     {% block content %}{% endblock %}
   </main>
 </body>

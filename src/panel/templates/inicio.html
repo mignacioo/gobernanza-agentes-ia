@@ -7,6 +7,9 @@
     {% if user.role == Role.SUPERVISOR %}
     <li><a href="{{ url_for('approvals') }}">Solicitudes de aprobación</a></li>
     {% endif %}
+    {% if user.role in (Role.AUDITOR, Role.ADMIN) %}
+    <li><a href="{{ url_for('audit') }}">Traza de auditoría</a></li>
+    {% endif %}
   </ul>
 </div>
 {% endblock %}

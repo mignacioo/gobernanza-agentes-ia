@@ -298,7 +298,8 @@ curl "http://127.0.0.1:8080/api/audit?decision=bloqueada&limite=50"
   decisión, motivo, aprobador, solicitud y hashes, tal como están guardados: sin datos
   sensibles en claro. La consulta solo lee la traza.
 - Como la API de aprobaciones, `GET /api/audit` solo escucha en `127.0.0.1` y no autentica
-  (riesgo aceptado GW-11 de `docs/amenazas.md`). La vista del panel con rol auditor es #52.
+  (riesgo aceptado GW-11 de `docs/amenazas.md`). En el panel, la vista de traza exige rol
+  auditor o administrador (#52).
 
 **Verificación de integridad (#49).** Recalcula la cadena y confirma que la traza está íntegra
 o indica desde qué entrada (`seq`) se rompe: filas modificadas, borradas, insertadas o
@@ -315,7 +316,7 @@ borre las últimas) deja una cadena coherente. Por eso, al terminar, la verifica
 **ancla** (`seq:hash` de la última entrada): guardada fuera de la base, en la siguiente
 verificación con `--ancla` delata esas manipulaciones. Desde el código:
 `gateway.audit.verify_chain(conn)` devuelve `VerificationResult(ok, first_broken_seq, detail,
-checked, last_hash)`, que usará la vista del panel (#52).
+checked, last_hash)`, que también usa la vista de traza del panel (#52).
 
 El archivo se valida al iniciar (`src/gateway/policy.py`), y una herramienta que no existe en
 `config/mcp_servers.yaml` produce una advertencia.
@@ -343,6 +344,20 @@ uv run python scripts/crear_usuario.py ana.supervisora supervisor
   `PANEL_LOCKOUT_MINUTES`).
 - Inicio y cierre de sesión, fallos, bloqueos y accesos denegados quedan en el log
   `panel.auditoria`, sin contraseñas.
+
+**Traza en el panel (#52).** Auditores y administradores abren `/panel/traza` (un supervisor
+recibe 403). Muestra la traza del gateway en ejecución, de la entrada más reciente a la más
+antigua, con los mismos filtros que `GET /api/audit` (desde, hasta, agente, herramienta y
+decisión) y 50 entradas por página:
+
+- **Exportar a CSV** descarga todas las entradas que cumplen el filtro (no solo la página). Una
+  celda que empieza con `=`, `+`, `-` o `@` va precedida de `'`, para que la hoja de cálculo no
+  la ejecute como fórmula.
+- **Verificar integridad** ejecuta `verify_chain` (#49): muestra «Traza íntegra» con el ancla
+  para la próxima vez, o «TRAZA ALTERADA desde la entrada N» con el motivo. El campo *Ancla*
+  (opcional, `SEQ:HASH`) detecta además las entradas borradas al final o una cadena recalculada.
+- Las entradas se muestran tal como están guardadas (datos sensibles como tokens) y nada
+  modifica la traza. Cada exportación y verificación queda en el log `panel.auditoria`.
 
 ### Proveedor del modelo (`src/agent/providers`)
 
