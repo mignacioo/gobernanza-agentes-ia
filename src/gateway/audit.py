@@ -26,6 +26,7 @@ Protecciones:
   enmascarados y esto queda como defensa en profundidad.
 """
 
+import argparse
 import hashlib
 import json
 import re
@@ -34,6 +35,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from gateway.masking.detectors import SensitiveDataDetector
@@ -327,7 +329,8 @@ def parse_moment(text: str, *, end: bool = False) -> datetime:
         day = date.fromisoformat(text)
     except ValueError:
         day = None
-    if day is not None and len(text) == 10:
+    # Una fecha sin hora (``2026-12-04`` o la forma compacta ``20261204``) abarca el día.
+    if day is not None and "T" not in text.upper() and " " not in text:
         moment = datetime(day.year, day.month, day.day, tzinfo=UTC)
         return moment + timedelta(days=1) if end else moment
     try:
@@ -428,8 +431,156 @@ def page_view(page: AuditPage) -> dict[str, Any]:
     }
 
 
-if __name__ == "__main__":
-    # ``uv run python -m gateway.audit list``: consulta de la traza para auditores (#48).
-    from gateway.audit_cli import main
+# --- Verificación de integridad (#49, historia #19) ----------------------------------------
+#
+# Recorre la traza en orden de ``seq`` y confirma, para cada fila, que la secuencia no tiene
+# huecos, que ``prev_hash`` es el ``hash`` de la anterior y que ``row_hash(fila)`` es su
+# ``hash``. Detecta lo que elude los *triggers* (amenaza DB-02): filas modificadas, borradas,
+# insertadas o reordenadas, e indica la primera ``seq`` donde la cadena deja de cuadrar.
+#
+# Límite: quien reescriba el archivo y recalcule todos los hashes desde una entrada hasta el
+# final (o borre las últimas) deja una cadena coherente. Para detectarlo, el auditor guarda
+# fuera de la base el último hash verificado y lo pasa después como ancla.
 
+
+@dataclass(frozen=True)
+class VerificationResult:
+    """Resultado de ``verify_chain``.
+
+    ``first_broken_seq`` es la primera posición de la cadena que no se puede confirmar
+    (``None`` si está íntegra). ``checked`` cuenta las entradas confirmadas antes del corte y
+    ``last_hash`` es el hash de la última de ellas: guardado aparte, sirve de ancla.
+    """
+
+    ok: bool
+    first_broken_seq: int | None
+    detail: str
+    checked: int = 0
+    last_hash: str | None = None
+
+
+def verify_chain(
+    conn: sqlite3.Connection, anchor: tuple[int, str] | None = None
+) -> VerificationResult:
+    """Recalcula la cadena de ``audit_log`` y señala la primera entrada que no cuadra.
+
+    ``anchor`` es un ``(seq, hash)`` anotado en una verificación anterior: esa entrada debe
+    seguir existiendo con ese hash. Así se detecta el borrado de las últimas entradas y la
+    cadena recalculada por completo, que la cadena por sí sola no puede delatar. Solo lee.
+    """
+    try:
+        cursor = conn.execute("SELECT * FROM audit_log ORDER BY seq")
+    except sqlite3.DatabaseError as exc:
+        return VerificationResult(False, None, f"No se puede leer audit_log: {exc}.")
+    names = [column[0] for column in cursor.description]
+    if missing := [name for name in COLUMNS if name not in names]:
+        return VerificationResult(False, None, f"Faltan columnas en audit_log: {missing}.")
+
+    expected_seq, prev_hash = 1, GENESIS_HASH
+    anchor_seq, anchor_hash = anchor if anchor is not None else (None, None)
+
+    def broken(seq: int, detail: str) -> VerificationResult:
+        last = prev_hash if expected_seq > 1 else None
+        return VerificationResult(False, seq, detail, expected_seq - 1, last)
+
+    for values in cursor:
+        row = dict(zip(names, values, strict=True))
+        seq = row["seq"]
+        if seq != expected_seq:
+            if isinstance(seq, int) and seq > expected_seq:
+                missing = (
+                    f"la {expected_seq}"
+                    if seq == expected_seq + 1
+                    else f"de la {expected_seq} a la {seq - 1}"
+                )
+                return broken(
+                    expected_seq,
+                    f"Faltan entradas ({missing}): después de la {expected_seq - 1} viene la "
+                    f"{seq}. Se borraron entradas de la cadena.",
+                )
+            return broken(
+                seq,
+                f"Secuencia inesperada: la entrada {seq} aparece donde se esperaba la "
+                f"{expected_seq}. Se insertó una entrada fuera de la cadena.",
+            )
+        if row["prev_hash"] != prev_hash:
+            return broken(
+                seq,
+                f"La entrada {seq} no enlaza con la anterior: su prev_hash no es el hash de la "
+                f"entrada {seq - 1}. Se alteró la {seq - 1} recalculando su hash, o se insertó, "
+                f"borró o reordenó una entrada entre ambas.",
+            )
+        try:
+            valid = row_hash(row) == row["hash"]
+        except (TypeError, ValueError):  # un valor que ni siquiera se puede serializar
+            valid = False
+        if not valid:
+            return broken(
+                seq,
+                f"El contenido de la entrada {seq} no coincide con su hash: la entrada fue "
+                f"modificada.",
+            )
+        if seq == anchor_seq and row["hash"] != anchor_hash:
+            return broken(
+                seq,
+                f"La entrada {seq} no tiene el hash del ancla: la cadena se reescribió y se "
+                f"recalcularon sus hashes hasta esa entrada.",
+            )
+        expected_seq, prev_hash = seq + 1, row["hash"]
+
+    checked = expected_seq - 1
+    if anchor_seq is not None and anchor_seq > checked:
+        return broken(
+            checked + 1,
+            f"Falta la entrada {anchor_seq} del ancla: la traza termina en la {checked}. Se "
+            f"borraron entradas del final.",
+        )
+    if checked == 0:
+        return VerificationResult(True, None, "La traza está vacía.", 0, None)
+    return VerificationResult(
+        True, None, f"Traza íntegra: {checked} entradas verificadas.", checked, prev_hash
+    )
+
+
+def parse_anchor(value: str) -> tuple[int, str]:
+    """``"SEQ:HASH"`` → ``(seq, hash)``; lo usa la opción ``--ancla`` del CLI."""
+    seq, sep, digest = value.partition(":")
+    if not sep or not seq.isdigit() or int(seq) < 1 or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise argparse.ArgumentTypeError(
+            "el ancla tiene la forma SEQ:HASH (SEQ desde 1, hash SHA-256 en hex)"
+        )
+    return int(seq), digest
+
+
+def open_read_only(path: Path) -> sqlite3.Connection:
+    """Abre la base solo para lectura: verificar no modifica su contenido.
+
+    No crea una base que no existe. En modo WAL, SQLite puede crear los archivos auxiliares
+    ``-wal`` y ``-shm`` junto a la base; no cambian los datos. Si el archivo no es una base
+    SQLite, lanza ``sqlite3.DatabaseError`` aquí (código 2 del CLI) y no como traza alterada.
+    """
+    if not path.is_file():
+        raise FileNotFoundError(f"no existe la base {path}")
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row  # como ``gateway.db.connect``: filas por nombre de columna
+    try:
+        conn.execute("PRAGMA schema_version").fetchone()  # falla si no es una base SQLite
+    except sqlite3.Error:
+        conn.close()
+        raise
+    return conn
+
+
+def main(argv: list[str] | None = None, *, write: Any = print) -> int:
+    """CLI de la traza: ``list`` (consulta, #48) y ``verify`` (integridad, #49).
+
+    Lo implementa ``gateway.audit_cli``; esta función permite ``python -m gateway.audit``.
+    """
+    from gateway.audit_cli import main as cli_main
+
+    return cli_main(argv, write=write)
+
+
+if __name__ == "__main__":
+    # ``uv run python -m gateway.audit list|verify``: consulta (#48) e integridad (#49).
     raise SystemExit(main())

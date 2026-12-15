@@ -290,6 +290,8 @@ curl "http://127.0.0.1:8080/api/audit?decision=bloqueada&limite=50"
 ```
 
 - Fechas `AAAA-MM-DD` o ISO 8601, en UTC si no traen zona; `hasta` incluye el día indicado.
+- `list` y `verify` abren la base solo para lectura (`--db` para otra ruta) y no la crean:
+  si no existe o no es una base SQLite, responden con un error y salen con 2.
 - `limite` va de 1 a 1000 (100 por defecto) y `offset` salta entradas; la respuesta trae el
   `total` que cumple el filtro. Un filtro inválido responde 400.
 - Cada entrada muestra fecha, agente, herramienta, argumentos, registros de Odoo, riesgo,
@@ -297,6 +299,23 @@ curl "http://127.0.0.1:8080/api/audit?decision=bloqueada&limite=50"
   sensibles en claro. La consulta solo lee la traza.
 - Como la API de aprobaciones, `GET /api/audit` solo escucha en `127.0.0.1` y no autentica
   (riesgo aceptado GW-11 de `docs/amenazas.md`). La vista del panel con rol auditor es #52.
+
+**Verificación de integridad (#49).** Recalcula la cadena y confirma que la traza está íntegra
+o indica desde qué entrada (`seq`) se rompe: filas modificadas, borradas, insertadas o
+reordenadas. Abre la base solo para lectura. Devuelve 0 si está íntegra, 1 si fue alterada y 2
+si no se pudo abrir la base.
+
+```bash
+uv run python -m gateway.audit verify                    # GATEWAY_DB_PATH o data/gateway.db
+uv run python -m gateway.audit verify --ancla 42:<hash>  # además, la entrada 42 con ese hash
+```
+
+Quien reescriba el archivo y recalcule todos los hashes desde una entrada hasta el final (o
+borre las últimas) deja una cadena coherente. Por eso, al terminar, la verificación imprime un
+**ancla** (`seq:hash` de la última entrada): guardada fuera de la base, en la siguiente
+verificación con `--ancla` delata esas manipulaciones. Desde el código:
+`gateway.audit.verify_chain(conn)` devuelve `VerificationResult(ok, first_broken_seq, detail,
+checked, last_hash)`, que usará la vista del panel (#52).
 
 El archivo se valida al iniciar (`src/gateway/policy.py`), y una herramienta que no existe en
 `config/mcp_servers.yaml` produce una advertencia.

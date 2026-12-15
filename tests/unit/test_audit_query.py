@@ -385,3 +385,41 @@ async def test_api_never_returns_sensitive_data_in_clear(
         assert EMAIL not in output
         assert "[rut]" in output
         assert "[email]" in output
+
+
+# --- Revisión del PR: apertura en solo lectura, fechas compactas y CLI unificado ---------
+
+
+def test_list_does_not_create_a_missing_database(tmp_path: Path) -> None:
+    """Con una ruta equivocada, ``list`` da un error y no crea una base vacía."""
+    path = tmp_path / "otra" / "gateway.db"
+    output: list[str] = []
+    assert main(["list", "--db", str(path)], write=output.append) == 2
+    assert not path.exists() and not path.parent.exists()
+    assert output[0].startswith("Error: no existe la base")
+
+
+def test_list_reports_a_file_that_is_not_a_database(tmp_path: Path) -> None:
+    path = tmp_path / "notas.txt"
+    path.write_text("esto no es una base", encoding="utf-8")
+    output: list[str] = []
+    assert main(["list", "--db", str(path)], write=output.append) == 2
+    assert output[0].startswith("Error:")
+
+
+def test_compact_date_in_hasta_covers_the_whole_day() -> None:
+    assert parse_moment("20261204", end=True) == parse_moment("2026-12-04", end=True)
+
+
+def test_list_and_verify_share_one_cli(tmp_path: Path) -> None:
+    """``python -m gateway.audit`` ofrece los dos comandos: consulta (#48) e integridad (#49)."""
+    from gateway.audit import main as module_main
+
+    log = AuditLog(connect(tmp_path / "gateway.db"))
+    log.append(AuditEvent("agente-comercial", "crm.buscar_clientes", "permitida", Risk.BAJO, "ok"))
+    db = str(tmp_path / "gateway.db")
+    output: list[str] = []
+    assert module_main(["list", "--db", db], write=output.append) == 0
+    assert module_main(["verify", "--db", db], write=output.append) == 0
+    assert any("crm.buscar_clientes" in line for line in output)
+    assert any(line.startswith("Traza íntegra: 1 entradas") for line in output)
