@@ -21,8 +21,8 @@ from pydantic import SecretStr
 
 from gateway.app import Gateway, create_app
 from gateway.approvals import EXECUTED, PENDING, REJECTED, ApprovalQueue
+from gateway.audit import AuditLog
 from gateway.db import connect
-from gateway.decision_log import DecisionLog
 from gateway.policy import Risk
 from gateway.settings import GatewaySettings
 from gateway_support import TWO_SERVERS, write
@@ -87,8 +87,7 @@ def downstream() -> FakeDownstream:
 @pytest.fixture
 def gateway(tmp_path: Path, downstream: FakeDownstream) -> Gateway:
     queue = ApprovalQueue(connect(tmp_path / "gateway.db"), clock=lambda: START)
-    decisions = DecisionLog(tmp_path / "gateway_decisions.jsonl")
-    return Gateway(downstream, policy=None, approvals=queue, decisions=decisions)
+    return Gateway(downstream, policy=None, approvals=queue)
 
 
 @pytest.fixture
@@ -277,9 +276,10 @@ def test_supervisor_aprueba_desde_una_pantalla_y_queda_auditado(
     assert 'comentario="Orden de compra revisada."' in line
     assert "resultado=ejecutada" in line
 
-    outcomes = DecisionLog(tmp_path / "gateway_decisions.jsonl").read()
-    assert [e["resultado"] for e in outcomes] == ["aprobada", "ejecutada"]
-    assert "decidida por ana.supervisora" in outcomes[0]["motivo"]
+    outcomes = AuditLog(connect(tmp_path / "gateway.db")).entries()
+    assert [e.decision for e in outcomes] == ["aprobada", "ejecutada"]
+    assert outcomes[0].approver == "ana.supervisora"
+    assert outcomes[0].approval_id == approval_id
 
     page = client.get(detail_url(approval_id)).text
     assert "ejecutada" in page
@@ -465,7 +465,6 @@ def test_gateway_resuelve_desde_el_panel(settings: PanelSettings, tmp_path: Path
         mcp_servers_path=write(tmp_path, "mcp_servers.yaml", TWO_SERVERS),
         policies_path=write(tmp_path, "policies.yaml", POLICIES),
         db_path=tmp_path / "gateway.db",
-        decisions_log_path=tmp_path / "gateway_decisions.jsonl",
         downstream_timeout=10,
     )
     approval = ApprovalQueue(connect(tmp_path / "gateway.db")).create(
