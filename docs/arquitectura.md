@@ -151,8 +151,8 @@ Los datos viven en tres lugares, cada uno según su naturaleza ([ADR-004](decisi
 | `users.yaml` | Usuarios del panel con contraseña cifrada y rol |
 
 Todos los archivos se validan con pydantic (RS-VAL-01). Si uno es inválido al iniciar, el
-gateway informa un error claro y no arranca; si es inválido al recargar, mantiene la
-configuración anterior.
+gateway informa un error claro y no arranca. No hay recarga en caliente: un cambio se aplica
+reiniciando el gateway.
 
 ## Decisiones (ADR)
 
@@ -166,15 +166,19 @@ configuración anterior.
 
 ## Diferencias con el informe y pendientes
 
-El informe (Sumativa 02) se escribió antes de implementar. Estas diferencias quedan registradas
-para corregirlas en el informe final o resolverlas en su tarea:
+El informe de la Sumativa 02 se escribió antes de implementar. El informe final (#59) ya
+incorpora estas diferencias; la tabla queda como registro de lo que cambió y de lo pendiente.
 
-| Tema | Informe | Repositorio | Dónde se resuelve |
+| Tema | Sumativa 02 | Repositorio | Estado |
 |---|---|---|---|
-| API de Odoo | "RPC" | JSON-2 (XML-RPC y JSON-RPC obsoletas desde Odoo 19) | Resuelto en ADR-005; corregir el informe |
-| Pruebas de integración en CI | Corren en cada PR | La CI solo corre las unitarias; las de integración se ejecutan localmente | ADR-002 |
-| Escaneo de secretos en CI | Incluido | No existe todavía | Tarea nueva si el tiempo lo permite |
-| Hash de contraseñas del panel | Argon2id | `bcrypt` (costo 12), ya instalado | Resuelto en #50; corregir el informe |
-| Expiración de la sesión del panel | 15 minutos | 30 minutos de inactividad, según #50 (`PANEL_SESSION_MINUTES`) | Corregir el informe o ajustar la variable |
-| Clave HMAC de los tokens | En `.env` | Se deriva de `VAULT_KEY` con HKDF: una sola clave en `.env` | Resuelto en #45; corregir el informe |
-| Estado de avance | Odoo, gateway, CRM y políticas terminados (al 25-nov) | Terminados: repositorio, Odoo con datos, usuario técnico y cliente de Odoo | Corregir el informe |
+| API de Odoo | "RPC" | JSON-2 (XML-RPC y JSON-RPC obsoletas desde Odoo 19) | ADR-005; corregido en el informe final |
+| Usuario técnico sin eliminación | Grupos estándar | Accesos de *Facturando* personalizados sin *Eliminar* | ADR-005; corregido en el informe final |
+| Pruebas de integración en CI | Corren en cada PR | La CI corre unitarias y de seguridad en cada PR y en cada push a `dev` y `main` (#98); las de integración, localmente | ADR-002; corregido en el informe final |
+| Escaneo de secretos en CI | Incluido | No existe ni tiene issue | Trabajo futuro |
+| Hash de contraseñas del panel | Argon2id | `bcrypt` (costo 12) | #50; corregido en el informe final |
+| Expiración de la sesión del panel | 15 minutos | 30 minutos de inactividad (`PANEL_SESSION_MINUTES`) | #50; corregido en el informe final |
+| Clave HMAC de los tokens | Variable propia en `.env` | Se deriva de `VAULT_KEY` con HKDF: una sola clave en `.env` | #45; corregido en el informe final |
+| Identidad del ejecutivo y del agente | Token por ejecutivo y clave por agente | Solo la cabecera `X-Agent-Id`, con el gateway en `127.0.0.1` | Trabajo futuro |
+| Esquema de datos | Columnas en español, estados en mayúsculas, `solicitado_por` | Columnas en inglés, estados en minúsculas, `expirada` y `fallida`, sin `solicitado_por` | Corregido en el informe final (Tablas 36–38 y Anexo C) |
+| Recarga de la configuración | En caliente | Se valida al iniciar; un archivo inválido impide el arranque | Corregido en el informe final |
+| Estado de avance | Al 25-nov | Las 14 historias implementadas al 14-dic | Corregido en el informe final |
