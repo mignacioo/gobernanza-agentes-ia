@@ -51,8 +51,8 @@ lo que se envía al modelo como si fuera a terceros.
   - El modelo razona sobre tokens y no sobre los valores reales (por ejemplo, no puede validar un
     RUT); las herramientas deben aceptar tokens como argumentos.
   - Límites de uso del plan gratuito.
-- **Pendiente:** la clave del HMAC aún no está en `.env.example`. Se agrega en la tarea de
-  enmascaramiento, junto a `VAULT_KEY`.
+- **Clave del HMAC:** se deriva de `VAULT_KEY` con HKDF (#45), así `.env` guarda una sola clave
+  y la de cifrado no se reutiliza en el HMAC.
 - **Riesgo:** las instrucciones maliciosas dentro de los datos (OWASP LLM01) pueden llegar al
   modelo. Este ADR no las evita; las contiene el gateway (denegación por defecto y aprobación en
   riesgo alto, [ADR-001](ADR-001-gateway-mcp.md)) y se prueban con el registro trampa de #26.

@@ -176,5 +176,5 @@ para corregirlas en el informe final o resolverlas en su tarea:
 | Escaneo de secretos en CI | Incluido | No existe todavía | Tarea nueva si el tiempo lo permite |
 | Hash de contraseñas del panel | Argon2id | `bcrypt` (costo 12), ya instalado | Resuelto en #50; corregir el informe |
 | Expiración de la sesión del panel | 15 minutos | 30 minutos de inactividad, según #50 (`PANEL_SESSION_MINUTES`) | Corregir el informe o ajustar la variable |
-| Clave HMAC de los tokens | En `.env` | Falta en `.env.example` | Tarea de enmascaramiento |
+| Clave HMAC de los tokens | En `.env` | Se deriva de `VAULT_KEY` con HKDF: una sola clave en `.env` | Resuelto en #45; corregir el informe |
 | Estado de avance | Odoo, gateway, CRM y políticas terminados (al 25-nov) | Terminados: repositorio, Odoo con datos, usuario técnico y cliente de Odoo | Corregir el informe |
