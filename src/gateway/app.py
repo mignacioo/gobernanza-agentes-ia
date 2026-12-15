@@ -429,8 +429,9 @@ def create_app(
         """Estado de cada servidor MCP (``ok`` o el motivo por el que no arrancó)."""
         return {"servers": state["gateway"].downstream.status()}
 
-    # API interna de aprobaciones: la usa el CLI de supervisores (#41) y, más adelante, el
-    # panel (que agrega autenticación y roles, RS-AUT-01). Solo escucha en el equipo local.
+    # API interna de aprobaciones: la usa el CLI de supervisores (#41). Solo escucha en el
+    # equipo local y no autentica (riesgo aceptado GW-10); el panel no la usa: decide con el
+    # usuario de su sesión y rol supervisor (#51).
     @app.post("/api/approvals/{approval_id}/approve")
     async def approve(approval_id: str, body: ApprovalDecision) -> dict[str, Any]:
         """Aprueba una solicitud pendiente y ejecuta la acción; devuelve su estado final."""
@@ -441,8 +442,9 @@ def create_app(
         """Rechaza una solicitud pendiente; la acción no se ejecuta."""
         return await _decide(state["gateway"].reject, approval_id, body)
 
-    # Panel web de supervisores y auditores (#50), con sesión y roles (RS-AUT-01).
-    mount_panel(app, panel_settings)
+    # Panel web de supervisores y auditores (#50), con sesión y roles (RS-AUT-01). Resuelve las
+    # solicitudes con este mismo gateway y el usuario de la sesión (#51).
+    mount_panel(app, panel_settings, approvals=lambda: state["gateway"])
 
     # Las rutas de /mcp se agregan a la aplicación (no se monta en "/" para no tapar /api).
     app.router.routes.extend(mcp_app.routes)

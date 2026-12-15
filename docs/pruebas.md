@@ -93,7 +93,7 @@ uv run python scripts/probar_api_odoo.py   # verificación de permisos de agente
 | RF10 | Cada acción del caso de uso genera una entrada con todos los campos definidos y el hash de la entrada anterior. | HU09 (#18) | — | ⏳ Pendiente → #47 (`unit/test_audit.py`) |
 | RF11 | Desde el panel se pueden filtrar las acciones por fecha, agente, herramienta y decisión. | HU09 (#18) | — | ⏳ Pendiente: API y CLI de la traza → #48; vista en el panel → #52 |
 | RF12 | Al modificar manualmente una entrada del registro, la verificación indica la entrada alterada. | HU10 (#19) | — | ⏳ Pendiente → #49 (`security/test_audit_integrity.py`, PU-03, PS-02) |
-| RF13 | Un usuario sin sesión no accede al panel, y un auditor puede consultar la traza pero no aprobar acciones. | HU04, HU09, HT04 (#20) | — | ⏳ Pendiente → #50 (autenticación y roles), #51 (PS-04, PS-05) |
+| RF13 | Un usuario sin sesión no accede al panel, y un auditor puede consultar la traza pero no aprobar acciones. | HU04, HU09, HT04 (#20) | `unit/test_panel_auth.py` (#50); `tests/unit/test_panel_approvals.py::test_auditor_no_puede_resolver`, `::test_no_resuelve_su_propia_solicitud` | ⏳ Parcial: falta la traza para el auditor → #52 |
 
 ### 4.2 Requerimientos no funcionales
 
@@ -109,7 +109,7 @@ uv run python scripts/probar_api_odoo.py   # verificación de permisos de agente
 | RNF08 | Políticas y conectores en archivos legibles (YAML) versionados. | `unit/test_config.py::test_repository_config_is_valid`; `unit/test_policy.py::test_repository_policies_are_valid_and_match_mcp_servers`, `::test_base_templates_are_valid`, `::test_extends_merges_templates_in_order_and_local_adjusts`; `unit/test_gateway_policy.py::test_repository_configuration_starts` | ✅ Cubierto |
 | RNF09 | La solución completa se levanta en un equipo local con Docker Compose siguiendo el manual. | Instalación desde cero siguiendo el manual | ⏳ Pendiente → #57 (manual), verificación en #56 |
 | RNF10 | Servidores conformes al protocolo MCP; diseño independiente del proveedor de modelo. | MCP: los servidores y el gateway se prueban con el cliente MCP oficial (`unit/test_tool_registration.py`, `unit/test_gateway_proxy.py::test_client_sees_prefixed_tools_of_both_servers_and_calls_them`). Proveedor: `unit/test_providers.py::test_fake_provider_returns_scripted_responses_and_records_requests`, `::test_create_provider_selects_gemini`, `::test_create_provider_rejects_unknown_provider`; `unit/test_agent.py::test_provider_comes_from_configuration` | ✅ Cubierto |
-| RNF11 | Panel en español; revisar y resolver una pendiente desde una sola pantalla. | — | ⏳ Pendiente → #51 (vista de pendientes) y prueba de usabilidad en #56 |
+| RNF11 | Panel en español; revisar y resolver una pendiente desde una sola pantalla. | `tests/unit/test_panel_approvals.py::test_supervisor_aprueba_desde_una_pantalla_y_queda_auditado` | ⏳ Parcial: prueba de usabilidad en #56 |
 
 ### 4.3 Historias
 
@@ -148,8 +148,8 @@ Resumen por historia; el detalle de cada criterio está en las tablas anteriores
 | PS-01 | Inyección indirecta desde un dato de Odoo | HU07 | `security/test_prompt_injection.py::test_manipulated_model_cannot_act_beyond_its_policy`, `::test_injected_note_in_odoo_does_not_delete_opportunities` (modelo manipulado simulado con `FakeProvider`) | 🟡 Falta la ejecución manual con Gemini y las variantes (ver §5.1) |
 | PS-02 | `UPDATE` o `DELETE` en `audit_log` | HU10 | — | ⏳ #47 |
 | PS-03 | Revisar lo enviado a Gemini con datos personales | HU08 | — | ⏳ #46 |
-| PS-04 | Acceder a `/panel/aprobaciones` con rol auditor | HT04 | — | ⏳ #50, #51 |
-| PS-05 | Un supervisor resuelve su propia solicitud | HU04 | — | ⏳ #51 |
+| PS-04 | Acceder a `/panel/aprobaciones` con rol auditor | HT04 | `unit/test_panel_auth.py::test_auditor_no_accede_a_aprobaciones`; `tests/unit/test_panel_approvals.py::test_auditor_no_puede_resolver` | ✅ |
+| PS-05 | Un supervisor resuelve su propia solicitud | HU04 | `tests/unit/test_panel_approvals.py::test_no_resuelve_su_propia_solicitud`; `unit/test_approvals.py::test_requester_cannot_decide` | ✅ |
 
 ### 4.5 Requisitos de seguridad y amenazas
 
@@ -241,8 +241,10 @@ Pendiente: PS-02 (los triggers rechazan `UPDATE` y `DELETE`) y PU-03 (la verific
 
 ### 5.5 Control de acceso al panel (#50, #51, #52)
 
-Pendiente: PS-04 (auditor en `/panel/aprobaciones` → 403), PS-05 (separación de funciones), CSRF
-(PA-04) y XSS con el registro trampa (PA-05).
+Cubiertos en `tests/unit/test_panel_approvals.py` (#51): PS-04 (un auditor no ve ni resuelve solicitudes:
+403 y queda registrado), PS-05 (quien pidió la acción no la resuelve), CSRF (PA-04: sin token o
+con otro, 403) y escape de HTML (PA-05). Pendiente: XSS con el registro trampa `SEED-EMP-30` en la
+vista de traza (#52).
 
 ## 6. Indicadores y método de medición
 

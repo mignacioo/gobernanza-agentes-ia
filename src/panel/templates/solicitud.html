@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Solicitud {{ approval.id[:8] }} · Panel de gobernanza{% endblock %}
+{% block content %}
+<div class="card">
+  <p><a href="{{ url_for('approvals') }}">← Solicitudes pendientes</a></p>
+  <h1>{{ approval.tool }}</h1>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <dl>
+    <dt>Estado</dt><dd><strong>{{ approval.status }}</strong></dd>
+    <dt>Riesgo</dt><dd><span class="riesgo-{{ approval.risk }}">{{ approval.risk }}</span></dd>
+    <dt>Agente</dt><dd>{{ approval.agent_id }}</dd>
+    <dt>Creada</dt><dd>{{ created }}</dd>
+    <dt>Expira</dt><dd>{{ expires }}{% if pending %} (quedan {{ remaining }}){% endif %}</dd>
+    <dt>Registros de Odoo</dt>
+    <dd>
+      {% for ref, url in links %}
+      <a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ ref }}</a>{% if not loop.last %}, {% endif %}
+      {% else %}-{% endfor %}
+    </dd>
+    <dt>Solicitud</dt><dd><code>{{ approval.id }}</code></dd>
+  </dl>
+  <h2>Argumentos (datos sensibles enmascarados)</h2>
+  <pre>{{ args }}</pre>
+
+  {% if pending and not evaluation %}
+  <h2>Tu evaluación</h2>
+  <p>Antes de ver la justificación del agente, indica qué opinas de esta acción.</p>
+  <form method="post" action="{{ url_for('approval_evaluate', approval_id=approval.id) }}">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
+    {% for value, label in evaluation_options.items() %}
+    <label><input type="radio" name="evaluacion" value="{{ value }}" required> {{ label }}</label>
+    {% endfor %}
+    <button type="submit">Ver la justificación del agente</button>
+  </form>
+  {% else %}
+  <h2>Justificación del agente</h2>
+  <p>{{ approval.justification or "-" }}</p>
+  {% endif %}
+
+  {% if pending and evaluation %}
+  <h2>Decisión</h2>
+  <p>Tu evaluación: <strong>{{ evaluation }}</strong></p>
+  <form method="post" action="{{ url_for('approval_resolve', approval_id=approval.id) }}">
+    <input type="hidden" name="{{ csrf_field }}" value="{{ csrf_token }}">
+    <label>Comentario (obligatorio al rechazar; sin datos personales)
+      <textarea name="comentario" rows="3" maxlength="1000"></textarea>
+    </label>
+    <button type="submit" name="decision" value="aprobar">Aprobar y ejecutar</button>
+    <button type="submit" name="decision" value="rechazar">Rechazar</button>
+  </form>
+  {% endif %}
+
+  {% if not pending %}
+  <h2>Decisión</h2>
+  <dl>
+    <dt>Decidida por</dt><dd>{{ approval.decided_by or "- (expiró)" }}</dd>
+    <dt>Decidida el</dt><dd>{{ decided }}</dd>
+    <dt>Comentario</dt><dd>{{ approval.decision_comment or "-" }}</dd>
+  </dl>
+  {% if result %}
+  <h2>Resultado</h2>
+  <pre>{{ result }}</pre>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

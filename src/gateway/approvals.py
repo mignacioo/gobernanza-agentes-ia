@@ -10,7 +10,8 @@ supervisor aprueba o rechaza (#40, #41). Las transiciones válidas son::
 
 Cada decisión es un ``UPDATE`` condicionado al estado ``pendiente``: si dos supervisores (o el
 CLI y el panel) deciden a la vez, solo uno gana y el otro recibe ``InvalidTransition``. Así una
-acción no se aprueba dos veces ni se aprueba una solicitud rechazada o expirada.
+acción no se aprueba dos veces ni se aprueba una solicitud rechazada o expirada. Tampoco la
+resuelve quien la pidió: si ``user`` coincide con ``agent_id`` se rechaza (``SelfDecision``).
 
 Los argumentos se reciben y se guardan **enmascarados** (``args_masked``); el desenmascarado
 ocurre solo al ejecutar (#46).
@@ -47,6 +48,10 @@ class ApprovalNotFound(ApprovalError):
 
 class InvalidTransition(ApprovalError):
     """La solicitud no está en un estado que permita la operación."""
+
+
+class SelfDecision(ApprovalError):
+    """Quien decide es quien pidió la acción (separación de funciones, amenaza PA-03)."""
 
 
 @dataclass(frozen=True)
@@ -183,7 +188,9 @@ class ApprovalQueue:
     def _decide(self, approval_id: str, status: str, user: str, comment: str | None) -> Approval:
         if not user or not user.strip():
             raise ApprovalError("Indica quién toma la decisión.")
-        self.expire_overdue()
+        if user.strip() == self.get(approval_id).agent_id:
+            # Separación de funciones (amenaza PA-03): quien pidió la acción no la resuelve.
+            raise SelfDecision("Quien creó la solicitud no puede resolverla.")
         cursor = self.conn.execute(
             "UPDATE approvals SET status = ?, decided_by = ?, decided_at = ?,"
             " decision_comment = ? WHERE id = ? AND status = ?",

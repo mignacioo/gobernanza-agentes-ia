@@ -153,7 +153,9 @@ def test_auditor_no_ve_el_enlace_pero_el_control_es_del_servidor(client: TestCli
     assert client.get("/panel/aprobaciones").status_code == 403
 
 
-@pytest.mark.parametrize(("username", "status"), [("ana.supervisora", 200), ("carla.admin", 403)])
+# El supervisor pasa el control de rol; responde 503 porque este panel se crea sin la cola del
+# gateway (la vista completa se prueba en test_panel_approvals.py).
+@pytest.mark.parametrize(("username", "status"), [("ana.supervisora", 503), ("carla.admin", 403)])
 def test_aprobaciones_solo_para_supervisor(client: TestClient, username: str, status: int) -> None:
     login(client, username)
     assert client.get("/panel/aprobaciones").status_code == status
