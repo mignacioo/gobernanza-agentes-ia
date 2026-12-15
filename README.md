@@ -277,9 +277,26 @@ justificación del agente no se guarda en la traza (queda en la solicitud de apr
 - Los RUT, correos, teléfonos y direcciones que detecta `config/masking.yaml` se reemplazan por
   `[rut]`, `[email]`, `[phone]` o `[address]` antes de guardarse.
 
+**Consulta de la traza (#48).** El auditor filtra por fecha, agente, herramienta y decisión,
+de la entrada más reciente a la más antigua, con el CLI (lee `data/gateway.db`, con o sin el
+gateway en ejecución) o con la API del gateway:
+
 ```bash
-sqlite3 data/gateway.db "SELECT seq, ts, agent_id, tool, decision, reason FROM audit_log WHERE decision = 'bloqueada'"
+uv run python -m gateway.audit list --decision bloqueada
+uv run python -m gateway.audit list --desde 2026-12-01 --hasta 2026-12-04 --agente agente-comercial
+uv run python -m gateway.audit list --herramienta facturacion.validar_factura --limite 20 --offset 20
+uv run python -m gateway.audit list --json            # mismo formato que la API
+curl "http://127.0.0.1:8080/api/audit?decision=bloqueada&limite=50"
 ```
+
+- Fechas `AAAA-MM-DD` o ISO 8601, en UTC si no traen zona; `hasta` incluye el día indicado.
+- `limite` va de 1 a 1000 (100 por defecto) y `offset` salta entradas; la respuesta trae el
+  `total` que cumple el filtro. Un filtro inválido responde 400.
+- Cada entrada muestra fecha, agente, herramienta, argumentos, registros de Odoo, riesgo,
+  decisión, motivo, aprobador, solicitud y hashes, tal como están guardados: sin datos
+  sensibles en claro. La consulta solo lee la traza.
+- Como la API de aprobaciones, `GET /api/audit` solo escucha en `127.0.0.1` y no autentica
+  (riesgo aceptado GW-11 de `docs/amenazas.md`). La vista del panel con rol auditor es #52.
 
 El archivo se valida al iniciar (`src/gateway/policy.py`), y una herramienta que no existe en
 `config/mcp_servers.yaml` produce una advertencia.
