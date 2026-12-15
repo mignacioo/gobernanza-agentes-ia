@@ -25,7 +25,7 @@ from typing import Any
 
 import jsonschema
 import mcp_types as types
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from pydantic import BaseModel, Field
@@ -39,7 +39,15 @@ from gateway.approvals import (
     ApprovalQueue,
     InvalidTransition,
 )
-from gateway.audit import AuditEvent, AuditLog, extract_odoo_refs
+from gateway.audit import (
+    DEFAULT_LIMIT,
+    MAX_LIMIT,
+    AuditEvent,
+    AuditFilter,
+    AuditLog,
+    extract_odoo_refs,
+    page_view,
+)
 from gateway.db import connect
 from gateway.downstream import Downstream, DownstreamUnavailable, ToolRoute
 from gateway.masking.detectors import SensitiveDataDetector, load_masking_config
@@ -497,6 +505,27 @@ def create_app(
     async def reject(approval_id: str, body: ApprovalDecision) -> dict[str, Any]:
         """Rechaza una solicitud pendiente; la acción no se ejecuta."""
         return await _decide(state["gateway"].reject, approval_id, body)
+
+    # Consulta de la traza para auditores (#48), de solo lectura. Como la API de aprobaciones,
+    # solo escucha en el equipo local y no autentica (riesgo aceptado GW-11): la traza no
+    # guarda datos sensibles en claro (RS-AUD-02) y nada aquí la modifica.
+    @app.get("/api/audit")
+    async def audit_entries(
+        desde: str | None = Query(None, description="AAAA-MM-DD o fecha y hora ISO (UTC)."),
+        hasta: str | None = Query(None, description="Inclusivo; mismo formato que desde."),
+        agente: str | None = None,
+        herramienta: str | None = None,
+        decision: str | None = None,
+        limite: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+        offset: int = Query(0, ge=0),
+    ) -> dict[str, Any]:
+        """Entradas de la traza que cumplen los filtros, de la más reciente a la más antigua."""
+        try:
+            filters = AuditFilter.from_text(desde, hasta, agente, herramienta, decision)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        page = state["gateway"].audit_log.query(filters, limit=limite, offset=offset)
+        return page_view(page)
 
     # Panel web de supervisores y auditores (#50), con sesión y roles (RS-AUT-01). Resuelve las
     # solicitudes con este mismo gateway y el usuario de la sesión (#51).
