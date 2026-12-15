@@ -413,6 +413,21 @@ def test_cli_does_not_create_a_missing_database(tmp_path: Path) -> None:
     assert not path.exists() and lines[0].startswith("Error: no existe la base")
 
 
+def test_cli_reports_a_file_that_is_not_a_database_as_unreadable(tmp_path: Path) -> None:
+    """Un archivo que no es SQLite es un error de apertura (2), no una traza alterada (1)."""
+    path = tmp_path / "notas.txt"
+    path.write_text("esto no es una base", encoding="utf-8")
+    lines: list[str] = []
+    assert main(["verify", "--db", str(path)], write=lines.append) == 2
+    assert lines[0].startswith("Error:") and "TRAZA ALTERADA" not in lines[0]
+
+
+@pytest.mark.parametrize("anchor", ["0:" + "a" * 64, "-1:" + "a" * 64])
+def test_cli_rejects_an_anchor_before_the_first_entry(original: Path, anchor: str) -> None:
+    with pytest.raises(SystemExit):
+        main(["verify", "--db", str(original), "--ancla", anchor])
+
+
 def test_cli_opens_the_database_read_only(original: Path) -> None:
     before = original.read_bytes()
     main(["verify", "--db", str(original)], write=lambda _: None)

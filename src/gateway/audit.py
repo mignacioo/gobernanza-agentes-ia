@@ -385,16 +385,29 @@ def verify_chain(
 def parse_anchor(value: str) -> tuple[int, str]:
     """``"SEQ:HASH"`` → ``(seq, hash)``; lo usa la opción ``--ancla`` del CLI."""
     seq, sep, digest = value.partition(":")
-    if not sep or not seq.isdigit() or not re.fullmatch(r"[0-9a-f]{64}", digest):
-        raise argparse.ArgumentTypeError("el ancla tiene la forma SEQ:HASH (hash SHA-256 en hex)")
+    if not sep or not seq.isdigit() or int(seq) < 1 or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise argparse.ArgumentTypeError(
+            "el ancla tiene la forma SEQ:HASH (SEQ desde 1, hash SHA-256 en hex)"
+        )
     return int(seq), digest
 
 
 def open_read_only(path: Path) -> sqlite3.Connection:
-    """Abre la base solo para lectura: verificar no debe crear ni modificar nada."""
+    """Abre la base solo para lectura: verificar no modifica su contenido.
+
+    No crea una base que no existe. En modo WAL, SQLite puede crear los archivos auxiliares
+    ``-wal`` y ``-shm`` junto a la base; no cambian los datos. Si el archivo no es una base
+    SQLite, lanza ``sqlite3.DatabaseError`` aquí (código 2 del CLI) y no como traza alterada.
+    """
     if not path.is_file():
         raise FileNotFoundError(f"no existe la base {path}")
-    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        conn.execute("PRAGMA schema_version").fetchone()  # falla si no es una base SQLite
+    except sqlite3.Error:
+        conn.close()
+        raise
+    return conn
 
 
 def main(argv: list[str] | None = None, *, write: Any = print) -> int:
