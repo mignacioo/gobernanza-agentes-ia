@@ -20,7 +20,7 @@ import argparse
 import csv
 import io
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
@@ -48,6 +48,8 @@ AuditorUser = Annotated[CurrentUser, Depends(require_role(Role.AUDITOR, Role.ADM
 AuditProvider = Callable[[], AuditLog]
 
 PAGE_SIZE = 50
+# Tope de la página pedida: un número enorme desbordaría el OFFSET de SQLite (error 500).
+MAX_PAGE = 1_000_000
 # Parámetros de la consulta (los mismos nombres que ``GET /api/audit``).
 FILTER_FIELDS = ("desde", "hasta", "agente", "herramienta", "decision")
 CSV_COLUMNS = (
@@ -99,7 +101,9 @@ def filter_values(request: Request) -> dict[str, str]:
 
 def page_number(request: Request) -> int:
     text = request.query_params.get("pagina", "1")
-    return int(text) if text.isdigit() and int(text) >= 1 else 1
+    if not text.isdigit() or len(text) > len(str(MAX_PAGE)):
+        return 1
+    return min(max(int(text), 1), MAX_PAGE)
 
 
 def build_filter(values: dict[str, str]) -> AuditFilter:
@@ -107,8 +111,9 @@ def build_filter(values: dict[str, str]) -> AuditFilter:
     return AuditFilter.from_text(*(values.get(name) for name in FILTER_FIELDS))
 
 
-def local_time(moment: datetime) -> str:
-    return moment.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+def utc_time(moment: datetime) -> str:
+    """Fecha en UTC, como la interpretan los filtros ``desde``/``hasta`` y el CLI ``list``."""
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def url_with(request: Request, name: str, values: dict[str, str], **extra: object) -> str:
@@ -121,7 +126,7 @@ def rows_of(page: AuditPage) -> list[dict[str, Any]]:
     rows = []
     for entry in page.entries:
         view = entry_view(entry)
-        view["fecha"] = local_time(entry.ts)
+        view["fecha"] = utc_time(entry.ts)
         view["argumentos"] = canonical_json(entry.args_masked)
         rows.append(view)
     return rows

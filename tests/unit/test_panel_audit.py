@@ -515,3 +515,18 @@ def test_gateway_muestra_y_verifica_su_traza(settings: PanelSettings, tmp_path: 
         verified = verify(client).text
     assert "uno.eco" in page
     assert "1 entradas verificadas" in verified
+
+
+def test_fechas_en_utc_como_los_filtros(client: TestClient, sample: AuditLog) -> None:
+    """La fecha de la tabla es UTC, la misma zona en que se interpretan desde y hasta."""
+    login(client, "pedro.auditor")
+    page = client.get("/panel/traza").text
+    assert "Fecha (UTC)" in page
+    for entry in sample.entries():
+        assert entry.ts.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S") in page
+
+
+def test_pagina_desmesurada_no_rompe_la_consulta(client: TestClient, sample: AuditLog) -> None:
+    """Un número de página enorme no desborda el OFFSET de SQLite (antes, error 500)."""
+    login(client, "pedro.auditor")
+    assert client.get("/panel/traza?pagina=" + "9" * 30).status_code == 200

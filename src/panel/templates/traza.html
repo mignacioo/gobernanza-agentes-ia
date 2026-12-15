@@ -6,8 +6,8 @@
   <h1>Traza de auditoría</h1>
 
   <form method="get" action="{{ url_for('audit') }}" class="filtros">
-    <label>Desde <input type="text" name="desde" value="{{ values.desde }}" placeholder="AAAA-MM-DD"></label>
-    <label>Hasta <input type="text" name="hasta" value="{{ values.hasta }}" placeholder="AAAA-MM-DD"></label>
+    <label>Desde (UTC) <input type="text" name="desde" value="{{ values.desde }}" placeholder="AAAA-MM-DD"></label>
+    <label>Hasta (UTC) <input type="text" name="hasta" value="{{ values.hasta }}" placeholder="AAAA-MM-DD"></label>
     <label>Agente <input type="text" name="agente" value="{{ values.agente }}"></label>
     <label>Herramienta <input type="text" name="herramienta" value="{{ values.herramienta }}"></label>
     <label>Decisión
@@ -50,7 +50,7 @@
   <table>
     <thead>
       <tr>
-        <th>Seq</th><th>Fecha</th><th>Agente</th><th>Herramienta</th><th>Riesgo</th>
+        <th>Seq</th><th>Fecha (UTC)</th><th>Agente</th><th>Herramienta</th><th>Riesgo</th>
         <th>Decisión</th><th>Motivo</th><th>Aprobador</th><th>Argumentos</th><th>Registros Odoo</th>
       </tr>
     </thead>
