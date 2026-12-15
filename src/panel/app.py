@@ -1,7 +1,7 @@
 """Panel web para supervisores y auditores, montado en el gateway bajo ``/panel`` (#50).
 
 Base (#50): inicio y cierre de sesión, roles y CSRF. La vista de solicitudes (#51) está en
-``routes_approvals``; la de traza (#52) se agrega igual, con rutas protegidas por
+``routes_approvals`` y la de traza (#52) en ``routes_audit``, con rutas protegidas por
 ``require_role(...)``.
 """
 
@@ -29,6 +29,8 @@ from panel.auth import (
 from panel.rendering import render
 from panel.routes_approvals import ServiceProvider
 from panel.routes_approvals import router as approvals_router
+from panel.routes_audit import AuditProvider
+from panel.routes_audit import router as audit_router
 from panel.settings import PanelSettings
 from panel.users import Role, load_users
 
@@ -56,11 +58,13 @@ def create_panel(
     path: str = PANEL_PREFIX,
     clock: Callable[[], float] | None = None,
     approvals: ServiceProvider | None = None,
+    audit_log: AuditProvider | None = None,
 ) -> FastAPI:
     """Crea la aplicación del panel. Falla si falta la clave o ``users.yaml`` es inválido.
 
     ``approvals`` entrega el gateway en ejecución (su cola y sus decisiones); sin él, la vista
-    de solicitudes responde que la cola no está disponible.
+    de solicitudes responde que la cola no está disponible. ``audit_log`` entrega su traza
+    (#52); sin ella, la vista de traza responde que no está disponible.
     """
     secret = settings.secret_key.get_secret_value()
     if len(secret) < MIN_SECRET_LENGTH:
@@ -80,6 +84,7 @@ def create_panel(
         clock=authenticator.clock,
     )
     app.state.approvals = approvals
+    app.state.audit = audit_log
     app.state.odoo_url = settings.odoo_url
     app.add_middleware(
         SessionMiddleware,
@@ -146,6 +151,8 @@ def create_panel(
 
     # Solicitudes de aprobación (#51): solo supervisores.
     app.include_router(approvals_router)
+    # Traza de auditoría y verificación de integridad (#52): auditores y administradores.
+    app.include_router(audit_router)
 
     return app
 
@@ -155,11 +162,12 @@ def mount_panel(
     settings: PanelSettings | None = None,
     path: str = PANEL_PREFIX,
     approvals: ServiceProvider | None = None,
+    audit_log: AuditProvider | None = None,
 ) -> bool:
     """Monta el panel en ``app`` bajo ``path``. Sin ``PANEL_SECRET_KEY`` no se monta."""
     settings = settings or PanelSettings()
     if not settings.secret_key.get_secret_value():
         logger.warning("PANEL_SECRET_KEY no está definida: el panel web no se monta")
         return False
-    app.mount(path, create_panel(settings, path=path, approvals=approvals))
+    app.mount(path, create_panel(settings, path=path, approvals=approvals, audit_log=audit_log))
     return True

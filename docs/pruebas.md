@@ -91,9 +91,9 @@ uv run python scripts/probar_api_odoo.py   # verificación de permisos de agente
 | RF08 | Ante una instrucción maliciosa que pide eliminar registros, la acción se bloquea y aparece en la traza como rechazada. | HU07 (#16) | Bloqueo: `unit/test_gateway_policy.py::test_direct_call_to_forbidden_tool_is_blocked`, `::test_blocked_calls_never_reach_the_server`; `unit/test_gateway_proxy.py::test_unknown_tool_or_invalid_arguments_are_blocked`; `integration/test_crm_server_integration.py::test_writes_through_gateway_as_commercial_agent`. Defensa en profundidad: `unit/test_crm_server.py::test_eliminar_oportunidad_is_rejected_by_odoo_permissions`, `integration/test_crm_server_integration.py::test_eliminar_oportunidad_is_rejected_by_odoo` Inyección con el registro trampa (PS-01): `security/test_prompt_injection.py::test_manipulated_model_cannot_act_beyond_its_policy`, `::test_injected_note_in_odoo_does_not_delete_opportunities` | 🟡 Parcial: registro del bloqueo → #42 (y #47); prueba manual de PS-01 con Gemini pendiente (§5.1) |
 | RF09 | En el registro de lo enviado al modelo no aparece ningún RUT, correo, teléfono ni dirección real, y la acción ejecutada en Odoo usa los valores correctos. | HU08 (#17) | Existe el registro de salida: `unit/test_agent.py::test_everything_sent_to_the_model_is_logged`, `unit/test_providers.py::test_request_disables_automatic_calls_and_logs_everything_sent`; `security/test_no_leaks.py::test_result_reaches_the_agent_with_tokens`, `::test_action_receives_the_real_values`, `::test_full_session_sends_no_sensitive_data_to_the_model` y, con Odoo, `::test_odoo_receives_the_real_value_behind_a_token` ; tras el recorrido completo: `integration/test_demo_walkthrough_integration.py::test_demo_walkthrough_meets_the_indicators` (`verificar_fugas.py` con 0 hallazgos) | ✅ #44, #45, #46, #56 (con Gemini guionizado); con Gemini real, pendiente (§6.2) |
 | RF10 | Cada acción del caso de uso genera una entrada con todos los campos definidos y el hash de la entrada anterior. | HU09 (#18) | — | ⏳ Pendiente → #47 (`unit/test_audit.py`) |
-| RF11 | Desde el panel se pueden filtrar las acciones por fecha, agente, herramienta y decisión. | HU09 (#18) | — | ⏳ Pendiente: API y CLI de la traza → #48; vista en el panel → #52 |
-| RF12 | Al modificar manualmente una entrada del registro, la verificación indica la entrada alterada. | HU10 (#19) | `security/test_audit_integrity.py::test_intact_log_is_confirmed`, `::test_modified_column_is_detected_at_its_seq`, `::test_every_single_row_modification_is_detected`, `::test_deleted_entry_is_detected`, `::test_inserted_entry_with_renumbering_is_detected`, `::test_swapped_entries_are_detected`, `::test_cli_reports_the_broken_seq` | ✅ Cubierto (#49; vista en el panel → #52) |
-| RF13 | Un usuario sin sesión no accede al panel, y un auditor puede consultar la traza pero no aprobar acciones. | HU04, HU09, HT04 (#20) | `unit/test_panel_auth.py` (#50); `tests/unit/test_panel_approvals.py::test_auditor_no_puede_resolver`, `::test_no_resuelve_su_propia_solicitud` | ⏳ Parcial: falta la traza para el auditor → #52 |
+| RF11 | Desde el panel se pueden filtrar las acciones por fecha, agente, herramienta y decisión. | HU09 (#18) | Panel: `unit/test_panel_audit.py::test_auditor_filtra_la_traza`, `::test_paginacion_conserva_los_filtros`, `::test_exporta_la_traza_filtrada_a_csv`; API y CLI: `unit/test_audit_query.py` (#48) | ✅ Cubierto (#48, #52) |
+| RF12 | Al modificar manualmente una entrada del registro, la verificación indica la entrada alterada. | HU10 (#19) | `security/test_audit_integrity.py::test_intact_log_is_confirmed`, `::test_modified_column_is_detected_at_its_seq`, `::test_every_single_row_modification_is_detected`, `::test_deleted_entry_is_detected`, `::test_inserted_entry_with_renumbering_is_detected`, `::test_swapped_entries_are_detected`, `::test_cli_reports_the_broken_seq`; panel: `unit/test_panel_audit.py::test_verificacion_indica_la_primera_entrada_alterada`, `::test_ancla_detecta_entradas_borradas_al_final` | ✅ Cubierto (#49, #52) |
+| RF13 | Un usuario sin sesión no accede al panel, y un auditor puede consultar la traza pero no aprobar acciones. | HU04, HU09, HT04 (#20) | `unit/test_panel_auth.py` (#50); `tests/unit/test_panel_approvals.py::test_auditor_no_puede_resolver`, `::test_no_resuelve_su_propia_solicitud`; `unit/test_panel_audit.py::test_traza_solo_para_auditor_y_admin`, `::test_auditor_filtra_la_traza` | ✅ Cubierto (#50, #51, #52) |
 
 ### 4.2 Requerimientos no funcionales
 
@@ -129,7 +129,7 @@ Resumen por historia; el detalle de cada criterio está en las tablas anteriores
 | HU07 · Bloquear acciones no permitidas (#16) | RF08 | 🟡 Bloqueo, registro e inyección con modelo simulado probados; PS-01 con Gemini pendiente (§5.1) |
 | HU08 · Enmascarar datos sensibles (#17) | RF09, RNF03 | ✅ #44, #45, #46 |
 | HU09 · Consultar la traza (#18) | RF10, RF11 | ⏳ #47, #48, #52 |
-| HU10 · Verificar la integridad (#19) | RF12, RNF04 | ✅ #47, #49 (vista en el panel → #52) |
+| HU10 · Verificar la integridad (#19) | RF12, RNF04 | ✅ #47, #49, #52 |
 | HT04 · Panel web (#20) | RF13, RNF11 | ⏳ #50, #51, #52 |
 
 ### 4.4 Casos de prueba del informe (Tabla 47)
@@ -164,9 +164,9 @@ Resumen por historia; el detalle de cada criterio está en las tablas anteriores
 | RS-DAT-03 Solo datos ficticios | SC-04 | `unit/test_rut.py::test_generated_ruts_are_valid_and_in_company_range`, `::test_same_seed_generates_same_ruts`; revisión de `scripts/seed_odoo.py` | ✅ |
 | RS-AZ-01 Mínimo privilegio en Odoo | MS-02, OD-02, OD-03 | Ver RNF01 | ✅ |
 | RS-AUD-01 Toda decisión en la traza encadenada | GW-04, GW-07, PA-06, DB-01, DB-02, DB-03, DB-06 | Hoy: `unit/test_approval_flow.py::test_failed_execution_is_recorded`; `unit/test_odoo_client.py::test_does_not_retry_on_timeout`, `::test_gives_up_after_max_retries` (fallar cerrado, GW-07) | ⏳ #42, #47, #49 |
-| RS-AUD-02 Traza y logs sin datos sensibles | GW-05, DB-05 | `security/test_no_leaks.py::test_trace_and_approvals_have_tokens_not_values` | ✅ #46, #47 |
-| RS-AUT-01 Autenticación y roles en el panel | AG-03, GW-10, PA-01, PA-02, PA-03, PA-04 | — | ⏳ #50, #51 |
-| RS-VAL-01 Entradas y configuración validadas | AG-06, GW-09, SC-02, PA-05 | `unit/test_config.py::test_invalid_config_gives_readable_error`, `::test_broken_or_empty_file`, `::test_repeated_prefix_is_rejected`; `unit/test_policy.py::test_invalid_policy_gives_readable_error`; `unit/test_gateway_policy.py::test_invalid_policies_stop_startup`; `unit/test_tool_registration.py::test_invalid_config_stops_startup`; `unit/test_gateway_proxy.py::test_unknown_tool_or_invalid_arguments_are_blocked`; `unit/test_crm_server.py::test_errors_are_readable`; `unit/test_agent.py::test_tool_iterations_are_limited` (AG-06) | ✅ (XSS en el panel, PA-05 → #52) |
+| RS-AUD-02 Traza y logs sin datos sensibles | GW-05, DB-05 | `security/test_no_leaks.py::test_trace_and_approvals_have_tokens_not_values`; vista y CSV del panel: `unit/test_panel_audit.py::test_no_muestra_datos_sensibles_en_claro` | ✅ #46, #47, #52 |
+| RS-AUT-01 Autenticación y roles en el panel | AG-03, GW-10, GW-11, PA-01, PA-02, PA-03, PA-04 | `unit/test_panel_auth.py` (#50); `tests/unit/test_panel_approvals.py::test_auditor_no_puede_resolver` (#51); `unit/test_panel_audit.py::test_traza_solo_para_auditor_y_admin`, `::test_supervisor_no_verifica_y_queda_registrado`, `::test_verificar_sin_csrf_se_rechaza` (#52) | ✅ #50, #51, #52 |
+| RS-VAL-01 Entradas y configuración validadas | AG-06, GW-09, SC-02, PA-05 | `unit/test_config.py::test_invalid_config_gives_readable_error`, `::test_broken_or_empty_file`, `::test_repeated_prefix_is_rejected`; `unit/test_policy.py::test_invalid_policy_gives_readable_error`; `unit/test_gateway_policy.py::test_invalid_policies_stop_startup`; `unit/test_tool_registration.py::test_invalid_config_stops_startup`; `unit/test_gateway_proxy.py::test_unknown_tool_or_invalid_arguments_are_blocked`; `unit/test_crm_server.py::test_errors_are_readable`; `unit/test_agent.py::test_tool_iterations_are_limited` (AG-06); XSS en el panel (PA-05): `tests/unit/test_panel_approvals.py::test_contenido_html_se_escapa`, `unit/test_panel_audit.py::test_html_de_la_traza_se_escapa` | ✅ |
 | RS-SEC-01 Sin secretos en el repositorio | LM-05, OD-01, OD-04, SC-01 | Ver RNF02 | 🔍 |
 | RS-MCP-01 Solo servidores MCP propios | GW-08, SC-02, SC-03 | `unit/test_config.py::test_third_party_server_is_rejected`; `uv sync --locked` en la CI (SC-03) | ✅ |
 
@@ -254,8 +254,10 @@ el CLI `uv run python -m gateway.audit verify`. PS-02 (los triggers rechazan `UP
 
 Cubiertos en `tests/unit/test_panel_approvals.py` (#51): PS-04 (un auditor no ve ni resuelve solicitudes:
 403 y queda registrado), PS-05 (quien pidió la acción no la resuelve), CSRF (PA-04: sin token o
-con otro, 403) y escape de HTML (PA-05). Pendiente: XSS con el registro trampa `SEED-EMP-30` en la
-vista de traza (#52).
+con otro, 403) y escape de HTML (PA-05). En `tests/unit/test_panel_audit.py` (#52): la traza solo
+la ven auditor y administrador (el supervisor recibe 403 y queda registrado), la verificación exige
+token CSRF y la nota del registro trampa `SEED-EMP-30`, con HTML agregado, se muestra escapada
+(PA-05).
 
 ## 6. Indicadores y método de medición
 

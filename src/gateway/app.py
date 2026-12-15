@@ -652,8 +652,14 @@ def create_app(
         return page_view(page)
 
     # Panel web de supervisores y auditores (#50), con sesión y roles (RS-AUT-01). Resuelve las
-    # solicitudes con este mismo gateway y el usuario de la sesión (#51).
-    mount_panel(app, panel_settings, approvals=lambda: state["gateway"])
+    # solicitudes con este mismo gateway y el usuario de la sesión (#51), y consulta y verifica
+    # su traza (#52).
+    mount_panel(
+        app,
+        panel_settings,
+        approvals=lambda: state["gateway"],
+        audit_log=lambda: state["gateway"].audit_log,
+    )
 
     # Las rutas de /mcp se agregan a la aplicación (no se monta en "/" para no tapar /api).
     app.router.routes.extend(mcp_app.routes)
