@@ -39,9 +39,10 @@ from gateway.approvals import (
     ApprovalQueue,
     InvalidTransition,
 )
+from gateway.audit import AuditEvent, AuditLog, extract_odoo_refs
 from gateway.db import connect
-from gateway.decision_log import DecisionLog
 from gateway.downstream import Downstream, DownstreamUnavailable, ToolRoute
+from gateway.masking.detectors import SensitiveDataDetector, load_masking_config
 from gateway.policy import Decision, PolicyEngine, Risk, load_policies
 from gateway.settings import GatewaySettings
 from panel.app import mount_panel
@@ -115,12 +116,13 @@ class Gateway:
         downstream: Downstream,
         policy: PolicyEngine,
         approvals: ApprovalQueue,
-        decisions: DecisionLog | None = None,
+        audit_log: AuditLog | None = None,
     ) -> None:
         self.downstream = downstream
         self.policy = policy
         self.approvals = approvals
-        self.decisions = decisions
+        # Sin una traza explícita, se usa la de la misma base que la cola: nunca sin auditar.
+        self.audit_log = audit_log or AuditLog(approvals.conn)
 
     def list_tools(self, agent_id: str | None) -> list[types.Tool]:
         """Herramientas que el agente puede usar: publicadas **y** permitidas por su política,
@@ -150,14 +152,14 @@ class Gateway:
         """Punto único por el que pasa toda invocación del agente."""
         if not agent_id:
             decision = Decision(False, Risk.ALTO, "invocación sin identificar al agente")
-            await self.audit(UNKNOWN_AGENT, tool, None, "bloqueada", decision)
+            await self.audit(UNKNOWN_AGENT, tool, "bloqueada", decision, arguments)
             return error_result(NO_AGENT)
 
         arguments = dict(arguments or {})
         if tool == QUERY_REQUEST:
             if not self.policy.allowed_tools(agent_id):
                 decision = Decision(False, Risk.ALTO, f"el agente {agent_id} no tiene política")
-                await self.audit(agent_id, tool, None, "bloqueada", decision)
+                await self.audit(agent_id, tool, "bloqueada", decision, arguments)
                 return error_result(NOT_ALLOWED)
             return await self.query_request(agent_id, arguments)
         justification = arguments.pop(JUSTIFICATION, None)
@@ -168,35 +170,38 @@ class Gateway:
         # contra invocaciones directas a herramientas no permitidas (RS-POL-01).
         decision = self.policy.evaluate(agent_id, tool, arguments, justification=justification)
         if not decision.allowed:
-            await self.audit(agent_id, tool, justification, "bloqueada", decision)
+            await self.audit(agent_id, tool, "bloqueada", decision, arguments)
             message = NEEDS_JUSTIFICATION if decision.missing_justification else NOT_ALLOWED
             return error_result(message)
 
         route = self.downstream.routes.get(tool)
         if route is None:
             # Permitida por la política, pero su servidor no arrancó o no la publica.
-            await self.audit(agent_id, tool, justification, "fallida", decision)
+            await self.audit(agent_id, tool, "fallida", decision, arguments)
             return error_result(NOT_AVAILABLE.format(tool=tool))
 
         try:
             # Validación con el esquema de la herramienta antes de reenviar (RS-VAL-01).
             jsonschema.validate(arguments, route.tool.input_schema)
         except jsonschema.ValidationError as exc:
-            await self.audit(agent_id, tool, justification, "bloqueada", decision)
+            await self.audit(agent_id, tool, "bloqueada", decision, arguments)
             return error_result(f"Argumentos inválidos para {tool}: {exc.message}")
 
         if decision.risk is Risk.ALTO:
             return await self.request_approval(agent_id, route, arguments, justification, decision)
 
+        masked_arguments = arguments
         arguments = await self.prepare_arguments(route, arguments)
         try:
             result = await self.downstream.call(route, arguments)
         except DownstreamUnavailable as exc:
-            await self.audit(agent_id, tool, justification, "fallida", decision)
+            await self.audit(agent_id, tool, "fallida", decision, masked_arguments)
             return error_result(str(exc))
 
         result = await self.process_result(route, result)
-        await self.audit(agent_id, tool, justification, "permitida", decision)
+        await self.audit(
+            agent_id, tool, "permitida", decision, masked_arguments, odoo_refs=odoo_refs_of(result)
+        )
         return self._mark_risk(result, decision.risk)
 
     @staticmethod
@@ -230,7 +235,9 @@ class Gateway:
             risk=decision.risk,
             justification=justification,
         )
-        await self.audit(agent_id, route.qualified_name, justification, "pendiente", decision)
+        await self.audit(
+            agent_id, route.qualified_name, "pendiente", decision, arguments, approval=approval
+        )
         payload = {
             "estado": "pendiente_aprobacion",
             "solicitud_id": approval.id,
@@ -258,7 +265,7 @@ class Gateway:
             return await self._finish(approval, False, [str(exc)])
         result = await self.process_result(route, result)
         texts = [block.text for block in result.content if isinstance(block, types.TextContent)]
-        return await self._finish(approval, not result.is_error, texts)
+        return await self._finish(approval, not result.is_error, texts, odoo_refs_of(result))
 
     async def reject(self, approval_id: str, user: str, comment: str | None) -> Approval:
         """Rechaza la solicitud: la acción no se ejecuta."""
@@ -266,22 +273,39 @@ class Gateway:
         await self._audit_approval(approval, "rechazada")
         return approval
 
-    async def _finish(self, approval: Approval, ok: bool, texts: list[str]) -> Approval:
+    async def _finish(
+        self, approval: Approval, ok: bool, texts: list[str], odoo_refs: list[str] | None = None
+    ) -> Approval:
         result = {"is_error": not ok, "contenido": texts}
         if ok:
             finished = self.approvals.mark_executed(approval.id, result)
         else:
             finished = self.approvals.mark_failed(approval.id, result)
-        await self._audit_approval(finished, finished.status)
+        await self._audit_approval(finished, finished.status, odoo_refs or [])
         return finished
 
-    async def _audit_approval(self, approval: Approval, outcome: str) -> None:
-        reason = f"solicitud {approval.id}"
-        if approval.decided_by:
-            reason += f", decidida por {approval.decided_by}"
+    async def _audit_approval(
+        self, approval: Approval, outcome: str, odoo_refs: list[str] | None = None
+    ) -> None:
+        """Registra una decisión sobre la solicitud con su aprobador (amenaza PA-06)."""
+        reasons = {
+            "aprobada": "aprobada por el supervisor",
+            "rechazada": "rechazada por el supervisor",
+            "ejecutada": "ejecutada tras la aprobación",
+            "fallida": "falló al ejecutar tras la aprobación",
+        }
+        reason = reasons[outcome]
+        if outcome in ("aprobada", "rechazada") and approval.decision_comment:
+            reason += f": {approval.decision_comment}"
         decision = Decision(allowed=True, risk=approval.risk, reason=reason)
         await self.audit(
-            approval.agent_id, approval.tool, approval.justification, outcome, decision
+            approval.agent_id,
+            approval.tool,
+            outcome,
+            decision,
+            approval.args_masked,
+            odoo_refs=odoo_refs or [],
+            approval=approval,
         )
 
     async def query_request(self, agent_id: str, arguments: dict[str, Any]) -> types.CallToolResult:
@@ -293,7 +317,13 @@ class Gateway:
             approval = None
         if approval is None or approval.agent_id != agent_id:
             # Mismo mensaje si no existe o es de otro agente: no se confirma su existencia.
+            decision = Decision(False, Risk.BAJO, "solicitud inexistente o de otro agente")
+            await self.audit(agent_id, QUERY_REQUEST, "bloqueada", decision, arguments)
             return error_result(REQUEST_NOT_FOUND.format(id=approval_id))
+        decision = Decision(True, Risk.BAJO, "consulta de una solicitud propia")
+        await self.audit(
+            agent_id, QUERY_REQUEST, "permitida", decision, arguments, approval=approval
+        )
         payload = describe(approval)
         return types.CallToolResult(
             content=[types.TextContent(text=json.dumps(payload, ensure_ascii=False))],
@@ -318,12 +348,18 @@ class Gateway:
         self,
         agent_id: str,
         tool: str,
-        justification: str | None,
         outcome: str,
         decision: Decision,
+        arguments: dict[str, Any] | None = None,
+        *,
+        odoo_refs: list[str] | None = None,
+        approval: Approval | None = None,
     ) -> None:
-        """Registra la decisión: en el log y en ``logs/gateway_decisions.jsonl`` (#42). La
-        traza encadenada de solo escritura llega con #47."""
+        """Registra la decisión en la traza encadenada (#47) y en el log.
+
+        La justificación no se guarda en la traza (es texto libre del agente); la de una
+        solicitud de aprobación queda en la cola y se llega a ella por ``approval_id``.
+        """
         logger.info(
             "agente=%s herramienta=%s resultado=%s riesgo=%s motivo=%s",
             agent_id,
@@ -332,14 +368,32 @@ class Gateway:
             decision.risk,
             decision.reason,
         )
-        if self.decisions is not None:
-            self.decisions.write(
+        self.audit_log.append(
+            AuditEvent(
                 agent_id=agent_id,
                 tool=tool,
-                outcome=outcome,
-                risk=str(decision.risk),
+                decision=outcome,
+                risk=decision.risk,
                 reason=decision.reason,
+                args_masked=arguments or {},
+                odoo_refs=odoo_refs or [],
+                approver=approval.decided_by if approval else None,
+                approval_id=approval.id if approval else None,
             )
+        )
+
+
+def odoo_refs_of(result: types.CallToolResult) -> list[str]:
+    """Registros de Odoo que tocó la herramienta (``odoo_refs`` de su respuesta)."""
+    if result.structured_content is not None:
+        return extract_odoo_refs(result.structured_content)
+    for block in result.content:
+        if isinstance(block, types.TextContent):
+            try:
+                return extract_odoo_refs(json.loads(block.text))
+            except ValueError:
+                return []
+    return []
 
 
 def describe(approval: Approval) -> dict[str, Any]:
@@ -383,12 +437,14 @@ def agent_id_from(ctx: ServerRequestContext[Any, Any], header: str) -> str | Non
 def create_app(
     settings: GatewaySettings | None = None, panel_settings: PanelSettings | None = None
 ) -> FastAPI:
-    """Crea la aplicación. Falla al iniciar si ``mcp_servers.yaml``, las políticas o
-    ``users.yaml`` son inválidos."""
+    """Crea la aplicación. Falla al iniciar si ``mcp_servers.yaml``, las políticas,
+    ``masking.yaml`` o ``users.yaml`` son inválidos."""
     settings = settings or GatewaySettings()
     config = load_mcp_servers_config(settings.mcp_servers_path)
     known_tools = {tool for server in config.servers.values() for tool in server.qualified_tools()}
     policy = load_policies(settings.policies_path, known_tools)
+    # La traza pasa los argumentos por el detector de datos sensibles (RS-AUD-02).
+    detector = SensitiveDataDetector(load_masking_config())
     state: dict[str, Gateway] = {}
 
     async def on_list_tools(
@@ -413,10 +469,10 @@ def create_app(
         )
         conn = connect(settings.db_path)
         approvals = ApprovalQueue(conn, ttl=timedelta(hours=settings.approval_ttl_hours))
+        audit_log = AuditLog(conn, detector)
         try:
             async with downstream, mcp_server.session_manager.run():
-                decisions = DecisionLog(settings.decisions_log_path)
-                state["gateway"] = Gateway(downstream, policy, approvals, decisions)
+                state["gateway"] = Gateway(downstream, policy, approvals, audit_log)
                 logger.info("servidores MCP: %s", downstream.status())
                 yield
         finally:
