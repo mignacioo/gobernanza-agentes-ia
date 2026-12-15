@@ -11,8 +11,9 @@ Uso, desde la raíz del repositorio::
     uv run python scripts/verificar_fugas.py --log otra/ruta.jsonl
 
 Termina con código 0 si no hay hallazgos, 1 si los hay y 2 si no puede leer el registro o la
-configuración. El reporte indica la línea, el tipo de dato y dónde está, **nunca el valor**,
-para no copiar el dato filtrado a otro lugar (RS-AUD-02).
+configuración, o si el registro no tiene ninguna solicitud (no hay nada que verificar). El
+reporte indica la línea, el tipo de dato y dónde está, **nunca el valor**, para no copiar el
+dato filtrado a otro lugar (RS-AUD-02).
 
 Detalles:
 
@@ -135,6 +136,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    if lines == 0:
+        # Un registro vacío no demuestra nada: la demo no llegó a enviar solicitudes al modelo.
+        print(f"error: {args.log} no tiene solicitudes; no hay nada que verificar", file=sys.stderr)
+        return 2
     for leak in leaks:
         print(f"línea {leak.line}: {leak.kind} en claro en {leak.path}")
     print(f"Solicitudes revisadas: {lines}. Hallazgos: {len(leaks)}.")

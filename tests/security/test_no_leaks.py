@@ -463,3 +463,12 @@ async def test_odoo_receives_the_real_value_behind_a_token(tmp_path: Path) -> No
 
         found = await call_json(url, AGENT, "crm.buscar_clientes", {"texto": customer["rut"]})
     assert partner["id"] in [client["id"] for client in found["clientes"]]
+
+
+def test_verificar_fugas_does_not_pass_an_empty_log(
+    verificar_fugas: ModuleType, tmp_path: Path
+) -> None:
+    """Un registro vacío no cuenta como «0 hallazgos»: no se envió nada que verificar."""
+    log = tmp_path / "llm_outbound.jsonl"
+    log.write_text("\n", encoding="utf-8")
+    assert verificar_fugas.main(["--log", str(log)]) == 2
