@@ -281,6 +281,23 @@ justificación del agente no se guarda en la traza (queda en la solicitud de apr
 sqlite3 data/gateway.db "SELECT seq, ts, agent_id, tool, decision, reason FROM audit_log WHERE decision = 'bloqueada'"
 ```
 
+**Verificación de integridad (#49).** Recalcula la cadena y confirma que la traza está íntegra
+o indica desde qué entrada (`seq`) se rompe: filas modificadas, borradas, insertadas o
+reordenadas. Abre la base solo para lectura. Devuelve 0 si está íntegra, 1 si fue alterada y 2
+si no se pudo abrir la base.
+
+```bash
+uv run python -m gateway.audit verify                    # GATEWAY_DB_PATH o data/gateway.db
+uv run python -m gateway.audit verify --ancla 42:<hash>  # además, la entrada 42 con ese hash
+```
+
+Quien reescriba el archivo y recalcule todos los hashes desde una entrada hasta el final (o
+borre las últimas) deja una cadena coherente. Por eso, al terminar, la verificación imprime un
+**ancla** (`seq:hash` de la última entrada): guardada fuera de la base, en la siguiente
+verificación con `--ancla` delata esas manipulaciones. Desde el código:
+`gateway.audit.verify_chain(conn)` devuelve `VerificationResult(ok, first_broken_seq, detail,
+checked, last_hash)`, que usará la vista del panel (#52).
+
 El archivo se valida al iniciar (`src/gateway/policy.py`), y una herramienta que no existe en
 `config/mcp_servers.yaml` produce una advertencia.
 
