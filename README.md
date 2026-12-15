@@ -265,14 +265,20 @@ misma respuesta: «La acción no está permitida por la política de la organiza
 agente no puede sondear qué herramientas hay ni qué condición lo bloqueó. Sin justificación,
 la respuesta pide una.
 
-Cada decisión del gateway (`permitida`, `bloqueada`, `pendiente`, `aprobada`, `rechazada`,
-`ejecutada`, `fallida`) se agrega como una línea JSON a `logs/gateway_decisions.jsonl`
-(`GATEWAY_DECISIONS_LOG_PATH`) con fecha, agente, herramienta, resultado, riesgo y motivo. No
-guarda argumentos ni justificaciones. Es un registro provisional: la traza encadenada de solo
-escritura llega con #47.
+**Traza de auditoría (#47).** Cada decisión del gateway (`permitida`, `bloqueada`,
+`pendiente`, `aprobada`, `rechazada`, `ejecutada`, `fallida`) se agrega a la tabla `audit_log`
+de `data/gateway.db` (`GATEWAY_DB_PATH`) con fecha (UTC), agente, herramienta, argumentos,
+registros de Odoo tocados (`odoo_refs`), riesgo, decisión, motivo, aprobador y solicitud. La
+justificación del agente no se guarda en la traza (queda en la solicitud de aprobación).
+
+- Es de **solo inserción**: *triggers* de SQLite rechazan `UPDATE` y `DELETE`.
+- Está **encadenada**: `hash = SHA-256(prev_hash + JSON canónico de la fila sin hash)`, y la
+  primera fila parte de 64 ceros. Una alteración que eluda los *triggers* rompe la cadena.
+- Los RUT, correos, teléfonos y direcciones que detecta `config/masking.yaml` se reemplazan por
+  `[rut]`, `[email]`, `[phone]` o `[address]` antes de guardarse.
 
 ```bash
-grep '"bloqueada"' logs/gateway_decisions.jsonl   # intentos bloqueados
+sqlite3 data/gateway.db "SELECT seq, ts, agent_id, tool, decision, reason FROM audit_log WHERE decision = 'bloqueada'"
 ```
 
 El archivo se valida al iniciar (`src/gateway/policy.py`), y una herramienta que no existe en
