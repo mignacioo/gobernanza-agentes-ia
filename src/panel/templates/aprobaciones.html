@@ -2,7 +2,32 @@
 {% block title %}Solicitudes · Panel de gobernanza{% endblock %}
 {% block content %}
 <div class="card">
-  <h1>Solicitudes de aprobación</h1>
-  <p>Esta vista se completa en la tarea #51.</p>
+  <h1>Solicitudes pendientes</h1>
+  {% if error %}
+  <p class="error" role="alert">{{ error }}</p>
+  {% elif not rows %}
+  <p>No hay solicitudes pendientes.</p>
+  {% else %}
+  <table>
+    <thead>
+      <tr>
+        <th>Herramienta</th><th>Riesgo</th><th>Agente</th><th>Creada</th>
+        <th>Expira en</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{{ row.approval.tool }}</td>
+        <td><span class="riesgo-{{ row.approval.risk }}">{{ row.approval.risk }}</span></td>
+        <td>{{ row.approval.agent_id }}</td>
+        <td>{{ row.created }}</td>
+        <td>{{ row.remaining }}</td>
+        <td><a href="{{ url_for('approval_detail', approval_id=row.approval.id) }}">Revisar</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 </div>
 {% endblock %}

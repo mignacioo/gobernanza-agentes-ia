@@ -1,24 +1,20 @@
 """Panel web para supervisores y auditores, montado en el gateway bajo ``/panel`` (#50).
 
-Esta es la base: inicio y cierre de sesión, roles y CSRF. Las vistas de solicitudes (#51) y de
-traza (#52) se agregan como rutas protegidas con ``require_role(...)``.
+Base (#50): inicio y cierre de sesión, roles y CSRF. La vista de solicitudes (#51) está en
+``routes_approvals``; la de traza (#52) se agrega igual, con rutas protegidas por
+``require_role(...)``.
 """
 
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from pathlib import Path
-from typing import Annotated
 
 from fastapi import Depends, FastAPI, Form, Request, Response
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from panel.auth import (
-    CSRF_FIELD,
     Authenticator,
-    CurrentUser,
     Forbidden,
     LoginRequired,
     LoginResult,
@@ -26,12 +22,13 @@ from panel.auth import (
     SessionUser,
     audit,
     csrf_protect,
-    csrf_token,
     current_user,
-    require_role,
     start_session,
     state_of,
 )
+from panel.rendering import render
+from panel.routes_approvals import ServiceProvider
+from panel.routes_approvals import router as approvals_router
 from panel.settings import PanelSettings
 from panel.users import Role, load_users
 
@@ -40,9 +37,6 @@ logger = logging.getLogger(__name__)
 PANEL_PREFIX = "/panel"
 SESSION_COOKIE = "panel_session"
 MIN_SECRET_LENGTH = 32
-# Acciones de aprobación: solo supervisores (amenaza PA-02).
-SupervisorUser = Annotated[CurrentUser, Depends(require_role(Role.SUPERVISOR))]
-TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 INVALID_LOGIN = "Usuario o contraseña incorrectos."
 LOCKED_LOGIN = "Demasiados intentos fallidos. Espera unos minutos antes de volver a intentar."
@@ -57,18 +51,17 @@ SECURITY_HEADERS = {
 }
 
 
-def render(request: Request, name: str, status_code: int = 200, **context: object) -> Response:
-    context.setdefault("csrf_field", CSRF_FIELD)
-    context.setdefault("csrf_token", csrf_token(request))
-    return TEMPLATES.TemplateResponse(request, name, context, status_code=status_code)
-
-
 def create_panel(
     settings: PanelSettings,
     path: str = PANEL_PREFIX,
     clock: Callable[[], float] | None = None,
+    approvals: ServiceProvider | None = None,
 ) -> FastAPI:
-    """Crea la aplicación del panel. Falla si falta la clave o ``users.yaml`` es inválido."""
+    """Crea la aplicación del panel. Falla si falta la clave o ``users.yaml`` es inválido.
+
+    ``approvals`` entrega el gateway en ejecución (su cola y sus decisiones); sin él, la vista
+    de solicitudes responde que la cola no está disponible.
+    """
     secret = settings.secret_key.get_secret_value()
     if len(secret) < MIN_SECRET_LENGTH:
         raise ValueError(f"PANEL_SECRET_KEY debe tener al menos {MIN_SECRET_LENGTH} caracteres")
@@ -86,6 +79,8 @@ def create_panel(
         session_seconds=settings.session_minutes * 60,
         clock=authenticator.clock,
     )
+    app.state.approvals = approvals
+    app.state.odoo_url = settings.odoo_url
     app.add_middleware(
         SessionMiddleware,
         secret_key=secret,
@@ -149,21 +144,22 @@ def create_panel(
         request.session.clear()
         return RedirectResponse(request.url_for("login_form"), status_code=303)
 
-    # La vista y la resolución de solicitudes llegan en #51.
-    @app.get("/aprobaciones", name="approvals")
-    async def approvals(request: Request, user: SupervisorUser) -> Response:
-        return render(request, "aprobaciones.html", user=user)
+    # Solicitudes de aprobación (#51): solo supervisores.
+    app.include_router(approvals_router)
 
     return app
 
 
 def mount_panel(
-    app: FastAPI, settings: PanelSettings | None = None, path: str = PANEL_PREFIX
+    app: FastAPI,
+    settings: PanelSettings | None = None,
+    path: str = PANEL_PREFIX,
+    approvals: ServiceProvider | None = None,
 ) -> bool:
     """Monta el panel en ``app`` bajo ``path``. Sin ``PANEL_SECRET_KEY`` no se monta."""
     settings = settings or PanelSettings()
     if not settings.secret_key.get_secret_value():
         logger.warning("PANEL_SECRET_KEY no está definida: el panel web no se monta")
         return False
-    app.mount(path, create_panel(settings, path=path))
+    app.mount(path, create_panel(settings, path=path, approvals=approvals))
     return True
