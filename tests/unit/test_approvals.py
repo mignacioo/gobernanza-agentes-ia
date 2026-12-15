@@ -20,6 +20,7 @@ from gateway.approvals import (
     ApprovalNotFound,
     ApprovalQueue,
     InvalidTransition,
+    SelfDecision,
 )
 from gateway.db import connect
 from gateway.policy import Risk
@@ -234,6 +235,15 @@ def test_decision_requires_user(queue: ApprovalQueue, user: str) -> None:
     approval = new_request(queue)
     with pytest.raises(ApprovalError, match="Indica quién"):
         queue.approve(approval.id, user)
+    assert queue.get(approval.id).status == PENDING
+
+
+@pytest.mark.parametrize("decide", ["approve", "reject"])
+def test_requester_cannot_decide(queue: ApprovalQueue, decide: str) -> None:
+    """PA-03 / PS-05: quien creó la solicitud no la resuelve (separación de funciones)."""
+    approval = new_request(queue)
+    with pytest.raises(SelfDecision):
+        getattr(queue, decide)(approval.id, " agente-comercial ")
     assert queue.get(approval.id).status == PENDING
 
 
