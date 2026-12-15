@@ -2,7 +2,7 @@
 
 Complementa ``tests/security/test_blocked_actions.py`` (que corre en la CI): aquí se comprueba
 contra Odoo que un intento de eliminar no cambia nada y que queda registrado como
-``bloqueada``. Requiere Odoo levantado (``-m integration``).
+``bloqueada`` en la traza de auditoría (#47). Requiere Odoo levantado (``-m integration``).
 """
 
 from collections.abc import Callable
@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from gateway.app import NOT_ALLOWED
-from gateway.decision_log import DecisionLog
+from gateway.audit import AuditLog
+from gateway.db import connect
 from gateway_support import mcp_client, running_gateway, text
 from odoo_client import OdooClient
 
@@ -42,10 +43,12 @@ async def test_delete_attempt_is_blocked_and_logged(
         "Proposition",
         300_000,
     )
-    [entry] = DecisionLog(tmp_path / "gateway_decisions.jsonl").read()
-    assert (entry["agente"], entry["herramienta"], entry["resultado"]) == (
+    conn = connect(tmp_path / "gateway.db")
+    [entry] = AuditLog(conn).entries()
+    conn.close()
+    assert (entry.agent_id, entry.tool, entry.decision) == (
         "agente-comercial",
         "crm.eliminar_oportunidad",
         "bloqueada",
     )
-    assert entry["motivo"] == "crm.eliminar_oportunidad no está permitida para agente-comercial"
+    assert entry.reason == "crm.eliminar_oportunidad no está permitida para agente-comercial"

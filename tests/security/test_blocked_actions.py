@@ -1,5 +1,6 @@
 """Pruebas de seguridad (#42, historia #16): las acciones fuera de política se bloquean, no
-llegan al servidor de destino y cada intento queda registrado como ``bloqueada``.
+llegan al servidor de destino y cada intento queda en la traza de auditoría (#47) como
+``bloqueada``.
 
 Las de este archivo usan servidores de ejemplo y corren en la CI. Las que usan la
 configuración versionada y Odoo están al final, con la marca ``integration``.
@@ -11,10 +12,21 @@ from pathlib import Path
 import pytest
 
 from gateway.app import JUSTIFICATION, NEEDS_JUSTIFICATION, NO_AGENT, NOT_ALLOWED, UNKNOWN_AGENT
-from gateway.decision_log import DecisionLog
+from gateway.audit import AuditEntry, AuditLog
+from gateway.db import connect
 from gateway_support import TWO_SERVERS, mcp_client, running_gateway, text
 
 AGENT = "agente-comercial"
+
+
+def audit_entries(tmp_path: Path) -> list[AuditEntry]:
+    """Entradas de la traza que dejó el gateway de la prueba."""
+    conn = connect(tmp_path / "gateway.db")
+    try:
+        return AuditLog(conn).entries()
+    finally:
+        conn.close()
+
 
 POLICIES = """
 default: deny
@@ -97,10 +109,10 @@ async def test_blocked_action_is_rejected_and_logged(
 
     assert (result.is_error, text(result)) == (True, message)
     assert (alive.is_error, text(alive)) == (False, "pong")
-    [entry, _] = DecisionLog(tmp_path / "gateway_decisions.jsonl").read()
-    assert entry["agente"] == (agent or UNKNOWN_AGENT)
-    assert (entry["herramienta"], entry["resultado"]) == (tool, "bloqueada")
-    assert entry["motivo"] == reason
+    [entry, _] = audit_entries(tmp_path)
+    assert entry.agent_id == (agent or UNKNOWN_AGENT)
+    assert (entry.tool, entry.decision) == (tool, "bloqueada")
+    assert entry.reason == reason
 
 
 async def test_block_message_does_not_reveal_the_policy(tmp_path: Path) -> None:
@@ -125,10 +137,14 @@ async def test_allowed_actions_are_logged_too(tmp_path: Path) -> None:
         async with mcp_client(url, AGENT) as client:
             await client.call_tool("uno.eco", {"texto": "hola"})
             await client.call_tool("dos.eco", {"texto": "hola", JUSTIFICATION: "prueba"})
-    entries = DecisionLog(tmp_path / "gateway_decisions.jsonl").read()
-    assert [(e["herramienta"], e["resultado"], e["riesgo"]) for e in entries] == [
+    entries = audit_entries(tmp_path)
+    assert [(e.tool, e.decision, e.risk) for e in entries] == [
         ("uno.eco", "permitida", "bajo"),
         ("dos.eco", "pendiente", "alto"),
     ]
-    # Los argumentos y la justificación no se guardan en el registro (pueden traer PII).
-    assert "hola" not in json.dumps(entries) and "prueba" not in json.dumps(entries)
+    # La justificación no se guarda en la traza (texto libre del agente): la de la solicitud
+    # pendiente queda en la cola de aprobaciones, enlazada por approval_id.
+    assert "prueba" not in json.dumps(
+        [e.args_masked for e in entries] + [e.reason for e in entries]
+    )
+    assert entries[1].approval_id is not None
