@@ -26,6 +26,7 @@ Protecciones:
   enmascarados y esto queda como defensa en profundidad.
 """
 
+import argparse
 import hashlib
 import json
 import re
@@ -34,6 +35,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from gateway.masking.detectors import SensitiveDataDetector
@@ -267,3 +269,181 @@ class AuditLog:
         """Todas las entradas en orden. La consulta con filtros es parte de #48."""
         rows = self.conn.execute("SELECT * FROM audit_log ORDER BY seq").fetchall()
         return [AuditEntry.from_row(row) for row in rows]
+
+
+# --- Verificación de integridad (#49, historia #19) ----------------------------------------
+#
+# Recorre la traza en orden de ``seq`` y confirma, para cada fila, que la secuencia no tiene
+# huecos, que ``prev_hash`` es el ``hash`` de la anterior y que ``row_hash(fila)`` es su
+# ``hash``. Detecta lo que elude los *triggers* (amenaza DB-02): filas modificadas, borradas,
+# insertadas o reordenadas, e indica la primera ``seq`` donde la cadena deja de cuadrar.
+#
+# Límite: quien reescriba el archivo y recalcule todos los hashes desde una entrada hasta el
+# final (o borre las últimas) deja una cadena coherente. Para detectarlo, el auditor guarda
+# fuera de la base el último hash verificado y lo pasa después como ancla.
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    """Resultado de ``verify_chain``.
+
+    ``first_broken_seq`` es la primera posición de la cadena que no se puede confirmar
+    (``None`` si está íntegra). ``checked`` cuenta las entradas confirmadas antes del corte y
+    ``last_hash`` es el hash de la última de ellas: guardado aparte, sirve de ancla.
+    """
+
+    ok: bool
+    first_broken_seq: int | None
+    detail: str
+    checked: int = 0
+    last_hash: str | None = None
+
+
+def verify_chain(
+    conn: sqlite3.Connection, anchor: tuple[int, str] | None = None
+) -> VerificationResult:
+    """Recalcula la cadena de ``audit_log`` y señala la primera entrada que no cuadra.
+
+    ``anchor`` es un ``(seq, hash)`` anotado en una verificación anterior: esa entrada debe
+    seguir existiendo con ese hash. Así se detecta el borrado de las últimas entradas y la
+    cadena recalculada por completo, que la cadena por sí sola no puede delatar. Solo lee.
+    """
+    try:
+        cursor = conn.execute("SELECT * FROM audit_log ORDER BY seq")
+    except sqlite3.DatabaseError as exc:
+        return VerificationResult(False, None, f"No se puede leer audit_log: {exc}.")
+    names = [column[0] for column in cursor.description]
+    if missing := [name for name in COLUMNS if name not in names]:
+        return VerificationResult(False, None, f"Faltan columnas en audit_log: {missing}.")
+
+    expected_seq, prev_hash = 1, GENESIS_HASH
+    anchor_seq, anchor_hash = anchor if anchor is not None else (None, None)
+
+    def broken(seq: int, detail: str) -> VerificationResult:
+        last = prev_hash if expected_seq > 1 else None
+        return VerificationResult(False, seq, detail, expected_seq - 1, last)
+
+    for values in cursor:
+        row = dict(zip(names, values, strict=True))
+        seq = row["seq"]
+        if seq != expected_seq:
+            if isinstance(seq, int) and seq > expected_seq:
+                missing = (
+                    f"la {expected_seq}"
+                    if seq == expected_seq + 1
+                    else f"de la {expected_seq} a la {seq - 1}"
+                )
+                return broken(
+                    expected_seq,
+                    f"Faltan entradas ({missing}): después de la {expected_seq - 1} viene la "
+                    f"{seq}. Se borraron entradas de la cadena.",
+                )
+            return broken(
+                seq,
+                f"Secuencia inesperada: la entrada {seq} aparece donde se esperaba la "
+                f"{expected_seq}. Se insertó una entrada fuera de la cadena.",
+            )
+        if row["prev_hash"] != prev_hash:
+            return broken(
+                seq,
+                f"La entrada {seq} no enlaza con la anterior: su prev_hash no es el hash de la "
+                f"entrada {seq - 1}. Se alteró la {seq - 1} recalculando su hash, o se insertó, "
+                f"borró o reordenó una entrada entre ambas.",
+            )
+        try:
+            valid = row_hash(row) == row["hash"]
+        except (TypeError, ValueError):  # un valor que ni siquiera se puede serializar
+            valid = False
+        if not valid:
+            return broken(
+                seq,
+                f"El contenido de la entrada {seq} no coincide con su hash: la entrada fue "
+                f"modificada.",
+            )
+        if seq == anchor_seq and row["hash"] != anchor_hash:
+            return broken(
+                seq,
+                f"La entrada {seq} no tiene el hash del ancla: la cadena se reescribió y se "
+                f"recalcularon sus hashes hasta esa entrada.",
+            )
+        expected_seq, prev_hash = seq + 1, row["hash"]
+
+    checked = expected_seq - 1
+    if anchor_seq is not None and anchor_seq > checked:
+        return broken(
+            checked + 1,
+            f"Falta la entrada {anchor_seq} del ancla: la traza termina en la {checked}. Se "
+            f"borraron entradas del final.",
+        )
+    if checked == 0:
+        return VerificationResult(True, None, "La traza está vacía.", 0, None)
+    return VerificationResult(
+        True, None, f"Traza íntegra: {checked} entradas verificadas.", checked, prev_hash
+    )
+
+
+def parse_anchor(value: str) -> tuple[int, str]:
+    """``"SEQ:HASH"`` → ``(seq, hash)``; lo usa la opción ``--ancla`` del CLI."""
+    seq, sep, digest = value.partition(":")
+    if not sep or not seq.isdigit() or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise argparse.ArgumentTypeError("el ancla tiene la forma SEQ:HASH (hash SHA-256 en hex)")
+    return int(seq), digest
+
+
+def open_read_only(path: Path) -> sqlite3.Connection:
+    """Abre la base solo para lectura: verificar no debe crear ni modificar nada."""
+    if not path.is_file():
+        raise FileNotFoundError(f"no existe la base {path}")
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+
+
+def main(argv: list[str] | None = None, *, write: Any = print) -> int:
+    """CLI de la traza. ``verify`` devuelve 0 si está íntegra, 1 si no y 2 si no se pudo abrir."""
+    parser = argparse.ArgumentParser(
+        prog="python -m gateway.audit", description="Herramientas de la traza de auditoría."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    verify = commands.add_parser("verify", help="Verifica la integridad de la cadena de hashes.")
+    verify.add_argument(
+        "--db", type=Path, help="Base SQLite (por omisión, GATEWAY_DB_PATH o data/gateway.db)."
+    )
+    verify.add_argument(
+        "--ancla",
+        type=parse_anchor,
+        metavar="SEQ:HASH",
+        help="Entrada y hash anotados en una verificación anterior.",
+    )
+    args = parser.parse_args(argv)
+
+    if args.db is None:
+        from gateway.settings import GatewaySettings
+
+        args.db = GatewaySettings().db_path
+    try:
+        conn = open_read_only(args.db)
+    except (FileNotFoundError, sqlite3.Error) as exc:
+        write(f"Error: {exc}.")
+        return 2
+    try:
+        result = verify_chain(conn, args.ancla)
+    finally:
+        conn.close()
+
+    if result.ok:
+        write(result.detail)
+        if result.last_hash is not None:
+            write(f"Ancla para la próxima verificación: {result.checked}:{result.last_hash}")
+        return 0
+    where = (
+        f" desde la entrada {result.first_broken_seq}"
+        if result.first_broken_seq is not None
+        else ""
+    )
+    write(f"TRAZA ALTERADA{where}. {result.detail}")
+    write(f"Entradas confirmadas antes del corte: {result.checked}.")
+    return 1
+
+
+if __name__ == "__main__":
+    # ``uv run python -m gateway.audit verify``: verificación de integridad (#49).
+    raise SystemExit(main())
