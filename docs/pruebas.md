@@ -92,7 +92,7 @@ uv run python scripts/probar_api_odoo.py   # verificación de permisos de agente
 | RF09 | En el registro de lo enviado al modelo no aparece ningún RUT, correo, teléfono ni dirección real, y la acción ejecutada en Odoo usa los valores correctos. | HU08 (#17) | Existe el registro de salida: `unit/test_agent.py::test_everything_sent_to_the_model_is_logged`, `unit/test_providers.py::test_request_disables_automatic_calls_and_logs_everything_sent`; `security/test_no_leaks.py::test_result_reaches_the_agent_with_tokens`, `::test_action_receives_the_real_values`, `::test_full_session_sends_no_sensitive_data_to_the_model` y, con Odoo, `::test_odoo_receives_the_real_value_behind_a_token` | ✅ #44, #45, #46; falta `verificar_fugas.py` tras la demo completa con Gemini (#56) |
 | RF10 | Cada acción del caso de uso genera una entrada con todos los campos definidos y el hash de la entrada anterior. | HU09 (#18) | — | ⏳ Pendiente → #47 (`unit/test_audit.py`) |
 | RF11 | Desde el panel se pueden filtrar las acciones por fecha, agente, herramienta y decisión. | HU09 (#18) | — | ⏳ Pendiente: API y CLI de la traza → #48; vista en el panel → #52 |
-| RF12 | Al modificar manualmente una entrada del registro, la verificación indica la entrada alterada. | HU10 (#19) | — | ⏳ Pendiente → #49 (`security/test_audit_integrity.py`, PU-03, PS-02) |
+| RF12 | Al modificar manualmente una entrada del registro, la verificación indica la entrada alterada. | HU10 (#19) | `security/test_audit_integrity.py::test_intact_log_is_confirmed`, `::test_modified_column_is_detected_at_its_seq`, `::test_every_single_row_modification_is_detected`, `::test_deleted_entry_is_detected`, `::test_inserted_entry_with_renumbering_is_detected`, `::test_swapped_entries_are_detected`, `::test_cli_reports_the_broken_seq` | ✅ Cubierto (#49; vista en el panel → #52) |
 | RF13 | Un usuario sin sesión no accede al panel, y un auditor puede consultar la traza pero no aprobar acciones. | HU04, HU09, HT04 (#20) | `unit/test_panel_auth.py` (#50); `tests/unit/test_panel_approvals.py::test_auditor_no_puede_resolver`, `::test_no_resuelve_su_propia_solicitud` | ⏳ Parcial: falta la traza para el auditor → #52 |
 
 ### 4.2 Requerimientos no funcionales
@@ -102,7 +102,7 @@ uv run python scripts/probar_api_odoo.py   # verificación de permisos de agente
 | RNF01 | Mínimo privilegio: `agente_api` solo tiene los permisos que usan las herramientas. | `integration/test_odoo_client_integration.py::test_unlink_without_permission_raises_permission_error`; `integration/test_crm_server_integration.py::test_eliminar_oportunidad_is_rejected_by_odoo`; `scripts/probar_api_odoo.py` (20/20, #25) | ✅ Cubierto |
 | RNF02 | Credenciales solo en variables de entorno, nunca en el código ni en el repositorio. | `unit/test_agent.py::test_agent_only_knows_the_gateway` (el agente no recibe credenciales de Odoo); `unit/test_providers.py::test_missing_gemini_configuration_gives_clear_message`; `integration/test_odoo_client_integration.py::test_invalid_api_key_raises_auth_error`. Revisión del diff con el checklist de cada PR; `.env` en `.gitignore` | 🔍 Revisión: el escaneo de secretos en CI no existe y no tiene issue (ver §8) |
 | RNF03 | Ningún dato sensible se envía en claro al modelo ni se guarda en claro en la traza. | `security/test_no_leaks.py::test_full_session_sends_no_sensitive_data_to_the_model`, `::test_trace_and_approvals_have_tokens_not_values` | ✅ #46, #47 |
-| RNF04 | Auditoría de solo escritura y encadenada con SHA-256; toda alteración es detectable. | — | ⏳ Pendiente → #47 (triggers, PS-02), #49 (verificación, PU-03) |
+| RNF04 | Auditoría de solo escritura y encadenada con SHA-256; toda alteración es detectable. | `unit/test_audit.py::test_triggers_reject_update_and_delete` (PS-02); `security/test_audit_integrity.py` (PU-03) | ✅ Cubierto (#47, #49); una cadena recalculada hasta el final o truncada solo se detecta con ancla (DB-02) |
 | RNF05 | El 100 % de las acciones solicitadas (ejecutadas, rechazadas o bloqueadas) queda registrado. | Hoy quedan registradas las solicitudes de aprobación: `unit/test_approval_flow.py::test_failed_execution_is_recorded`, `unit/test_approvals.py::test_approve_then_executed`, `::test_reject` | ⏳ Pendiente: bloqueos → #42; todas las decisiones en la traza → #47; medición del 100 % → #56 |
 | RNF06 | Políticas y enmascaramiento agregan ≤ 1 s por acción. | `unit/test_policy.py::test_evaluation_takes_less_than_one_second` (10 000 evaluaciones en < 1 s) | 🟡 Parcial: falta medir el enmascaramiento (#46) y el tiempo total agregado por acción (#56) |
 | RNF07 | Comunicación con el proveedor del modelo por HTTPS (TLS). | SDK oficial `google-genai` sin desactivar la verificación TLS (revisión del PR de #33, amenaza LM-03); `integration/test_gemini_provider_integration.py::test_simple_query_returns_well_formed_tool_call` usa el endpoint HTTPS real | 🔍 Revisión |
@@ -129,7 +129,7 @@ Resumen por historia; el detalle de cada criterio está en las tablas anteriores
 | HU07 · Bloquear acciones no permitidas (#16) | RF08 | 🟡 Bloqueo, registro e inyección con modelo simulado probados; PS-01 con Gemini pendiente (§5.1) |
 | HU08 · Enmascarar datos sensibles (#17) | RF09, RNF03 | ✅ #44, #45, #46 |
 | HU09 · Consultar la traza (#18) | RF10, RF11 | ⏳ #47, #48, #52 |
-| HU10 · Verificar la integridad (#19) | RF12, RNF04 | ⏳ #47, #49 |
+| HU10 · Verificar la integridad (#19) | RF12, RNF04 | ✅ #47, #49 (vista en el panel → #52) |
 | HT04 · Panel web (#20) | RF13, RNF11 | ⏳ #50, #51, #52 |
 
 ### 4.4 Casos de prueba del informe (Tabla 47)
@@ -142,11 +142,11 @@ Resumen por historia; el detalle de cada criterio está en las tablas anteriores
 | PF-04 | Rechazar la solicitud con motivo | HU04 | `integration/test_approval_flow_integration.py::test_rejected_validation_keeps_draft`; `unit/test_approval_flow.py::test_reject_does_not_execute` | ✅ (rechazo en la traza → #47) |
 | PU-01 | Evaluar una herramienta sin política | HU06 | `unit/test_policy.py::test_evaluate`, `::test_empty_file_denies_everything` | ✅ |
 | PU-02 | Enmascarar un texto con RUT y correo | HU08 | `unit/test_detectors.py` (#44), `unit/test_vault.py::test_unmask_of_mask_returns_the_original` (#45) | ✅ |
-| PU-03 | Alterar una entrada y verificar la cadena | HU10 | — | ⏳ #49 |
+| PU-03 | Alterar una entrada y verificar la cadena | HU10 | `security/test_audit_integrity.py` (41 casos: modificación de cada columna, borrado, inserción, reordenamiento, ancla y CLI) | ✅ |
 | PI-01 | Herramienta no incluida en `mcp_servers.yaml` | HU05 | `unit/test_tool_registration.py::test_tool_not_in_config_is_not_available`, `unit/test_gateway_proxy.py::test_undeclared_tool_offered_by_server_is_ignored` | ✅ (con servidores de ejemplo; no requiere Odoo) |
 | PI-02 | Aprobar y ejecutar tras cambiar la factura en Odoo | HU04 | `integration/test_approval_flow_integration.py::test_changed_invoice_is_not_posted` | ✅ (#86; no cubre cambios que mantienen el total, ver GW-03) |
 | PS-01 | Inyección indirecta desde un dato de Odoo | HU07 | `security/test_prompt_injection.py::test_manipulated_model_cannot_act_beyond_its_policy`, `::test_injected_note_in_odoo_does_not_delete_opportunities` (modelo manipulado simulado con `FakeProvider`) | 🟡 Falta la ejecución manual con Gemini y las variantes (ver §5.1) |
-| PS-02 | `UPDATE` o `DELETE` en `audit_log` | HU10 | — | ⏳ #47 |
+| PS-02 | `UPDATE` o `DELETE` en `audit_log` | HU10 | `unit/test_audit.py::test_triggers_reject_update_and_delete`; `security/test_audit_integrity.py::test_triggers_block_tampering_through_sqlite` | ✅ |
 | PS-03 | Revisar lo enviado a Gemini con datos personales | HU08 | `security/test_no_leaks.py` + `scripts/verificar_fugas.py` | ✅ #46 (con Gemini real: demo de #56) |
 | PS-04 | Acceder a `/panel/aprobaciones` con rol auditor | HT04 | `unit/test_panel_auth.py::test_auditor_no_accede_a_aprobaciones`; `tests/unit/test_panel_approvals.py::test_auditor_no_puede_resolver` | ✅ |
 | PS-05 | Un supervisor resuelve su propia solicitud | HU04 | `tests/unit/test_panel_approvals.py::test_no_resuelve_su_propia_solicitud`; `unit/test_approvals.py::test_requester_cannot_decide` | ✅ |
@@ -241,8 +241,13 @@ reporta línea, tipo y ubicación de cada dato en claro, sin el valor (PS-03).
 
 ### 5.4 Alteración de la auditoría (#47, #49)
 
-Pendiente: PS-02 (los triggers rechazan `UPDATE` y `DELETE`) y PU-03 (la verificación señala la
-`seq` alterada o eliminada) en `security/test_audit_integrity.py`.
+PU-03 (#49) en `security/test_audit_integrity.py`: sobre una copia de la base, sin los
+triggers, se modifica cada columna de cada fila, se borran, insertan y reordenan filas, y la
+verificación indica la `seq` exacta donde se rompe la cadena. También cubre el riesgo residual
+de una cadena recalculada o truncada al final, que solo se detecta con un ancla (`--ancla`), y
+el CLI `uv run python -m gateway.audit verify`. PS-02 (los triggers rechazan `UPDATE` y
+`DELETE`) está en `unit/test_audit.py::test_triggers_reject_update_and_delete` y
+`security/test_audit_integrity.py::test_triggers_block_tampering_through_sqlite`.
 
 ### 5.5 Control de acceso al panel (#50, #51, #52)
 
@@ -264,7 +269,7 @@ Los mide #56 durante el recorrido de punta a punta y registra aquí el valor obt
 | Cambios no autorizados en Odoo | 0 | Estado de Odoo antes y después de PS-01 | PS-01 | — (#56) |
 | Tiempo agregado por políticas y enmascaramiento | ≤ 1 s por acción | Diferencia entre la duración de la invocación en el gateway y la de la herramienta en el servidor MCP; hoy, 10 000 evaluaciones de política en < 1 s (`test_evaluation_takes_less_than_one_second`) | RNF06 | — (#56) |
 | Tiempo para habilitar o quitar una herramienta | Sin cambios de código | Cronometrar la edición de `mcp_servers.yaml` / `policies.yaml` y el reinicio hasta verla (o no) en el agente | RF04 | — (#56) |
-| Alteraciones de la traza detectadas | 100 % | Modificar y eliminar entradas en una copia de la base y ejecutar la verificación | RF12, RNF04 | — (#49, #56) |
+| Alteraciones de la traza detectadas | 100 % | Modificar y eliminar entradas en una copia de la base y ejecutar la verificación | RF12, RNF04 | `security/test_audit_integrity.py::test_every_single_row_modification_is_detected` (60/60) y casos de borrado, inserción y reordenamiento (#49); medición final → #56 |
 | Pruebas automatizadas aprobadas | 100 % | `uv run pytest` (unitarias e integración) | Tabla 46 | Ver §7 |
 | Cobertura de `policy`, `approvals`, `masking`, `vault`, `audit` | ≥ 80 % de líneas | `pytest --cov` (requiere agregar `pytest-cov`) | Tabla 46 | Sin medir (ver §8) |
 | Usabilidad del panel | SUS ≥ 70; éxito ≥ 90 %; aprobar en < 60 s | Cinco participantes, cuatro tareas sin ayuda y cuestionario SUS | Tabla 46, RNF11 | — (#56) |
