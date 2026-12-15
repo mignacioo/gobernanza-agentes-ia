@@ -43,6 +43,7 @@ from gateway.audit import (
 from gateway.db import connect
 from gateway.downstream import DownstreamUnavailable, ToolRoute
 from gateway.masking.detectors import SensitiveDataDetector, load_masking_config
+from gateway.masking.vault import TokenVault, load_vault_key
 from gateway.policy import Risk, load_policies
 
 AGENT = "agente-comercial"
@@ -52,6 +53,8 @@ OTHER = "agente-consulta"
 RUT = format_rut(12_345_678)
 EMAIL = "ana.perez@ejemplo.cl"
 PHONE = "+56 9 1234 5678"
+# Token con el formato de la bóveda, pero que no está en ella (#46).
+MISSING_FROM_VAULT = "<RUT_abcdef>"
 
 
 @pytest.fixture
@@ -296,8 +299,10 @@ def build_gateway(folder: Path, detector: SensitiveDataDetector | None = None) -
     policies.write_text(POLICIES, encoding="utf-8")
     conn = connect(folder / "gateway.db")
     downstream: Any = FakeDownstream()
+    # Bóveda con la clave de prueba de tests/conftest.py (#46).
+    vault = TokenVault(conn, load_vault_key(), SensitiveDataDetector(load_masking_config()))
     return Gateway(
-        downstream, load_policies(policies), ApprovalQueue(conn), AuditLog(conn, detector)
+        downstream, load_policies(policies), ApprovalQueue(conn), AuditLog(conn, detector), vault
     )
 
 
@@ -316,6 +321,19 @@ async def pending(gateway: Gateway) -> str:
         AGENT, "crm.validar", {"texto": "factura", JUSTIFICATION: "El cliente lo pidió."}
     )
     return json.loads(result.content[0].text)["solicitud_id"]
+
+
+async def pending_with_unknown_token(gateway: Gateway) -> str:
+    """Solicitud cuyo argumento es un token que no está en la bóveda (por ejemplo, de otra
+    base): no debería ocurrir, pero al aprobarla no puede llegar a Odoo."""
+    approval = gateway.approvals.create(
+        agent_id=AGENT,
+        tool="crm.validar",
+        args_masked={"texto": MISSING_FROM_VAULT},
+        risk=Risk.ALTO,
+        justification="El cliente lo pidió.",
+    )
+    return approval.id
 
 
 async def set_down(gateway: Gateway) -> None:
@@ -373,6 +391,11 @@ CASES = [
     Case(
         "argumentos-invalidos", call(AGENT, "crm.buscar", {"texto": 5}), [("bloqueada", Risk.BAJO)]
     ),
+    Case(
+        "token-desconocido",
+        call(AGENT, "crm.buscar", {"texto": MISSING_FROM_VAULT}),
+        [("bloqueada", Risk.ALTO)],
+    ),
     Case("riesgo-alto", lambda gateway, _: pending(gateway), [("pendiente", Risk.ALTO)]),
     Case("servidor-caido", call(AGENT, "crm.buscar", {}), [("fallida", Risk.BAJO)], set_down),
     Case("riesgo-bajo", call(AGENT, "crm.buscar", {"texto": "x"}), [("permitida", Risk.BAJO)]),
@@ -395,6 +418,12 @@ CASES = [
         approve_after_route_vanished,
         [("aprobada", Risk.ALTO), ("fallida", Risk.ALTO)],
         setup=pending,
+    ),
+    Case(
+        "aprobar-token-desconocido",
+        lambda gateway, approval_id: gateway.approve(approval_id, "supervisor1", None),
+        [("aprobada", Risk.ALTO), ("fallida", Risk.ALTO)],
+        setup=pending_with_unknown_token,
     ),
     Case(
         "rechazar",
