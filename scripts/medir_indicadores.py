@@ -103,6 +103,12 @@ class Indicator:
 
 
 def _requests(log: Path, since: datetime | None) -> Iterator[dict[str, Any]]:
+    for _, entry in _numbered_requests(log, since):
+        yield entry
+
+
+def _numbered_requests(log: Path, since: datetime | None) -> Iterator[tuple[int, dict[str, Any]]]:
+    """Solicitudes al modelo desde ``since``, con su número de línea en el registro."""
     with log.open(encoding="utf-8") as file:
         for number, raw in enumerate(file, start=1):
             if not raw.strip():
@@ -114,7 +120,7 @@ def _requests(log: Path, since: datetime | None) -> Iterator[dict[str, Any]]:
             moment = entry.get("timestamp")
             if since is not None and moment and datetime.fromisoformat(moment) < since:
                 continue
-            yield entry
+            yield number, entry
 
 
 def model_calls(log: Path, since: datetime | None = None) -> list[str]:
@@ -256,9 +262,17 @@ def load_leak_checker() -> ModuleType:
     return module
 
 
-def leaks_indicator(log: Path) -> Indicator:
+def leaks_indicator(log: Path, since: datetime | None = None) -> Indicator:
+    """Datos en claro en las solicitudes al modelo desde ``since``, las mismas que miden los
+    demás indicadores: con ``--desde``, las sesiones anteriores (incluidas las previas a la
+    #46) no cuentan."""
     checker = load_leak_checker()
-    lines, leaks = checker.scan(log, SensitiveDataDetector(load_masking_config()))
+    detector = SensitiveDataDetector(load_masking_config())
+    lines, leaks = 0, []
+    for number, entry in _numbered_requests(log, since):
+        lines += 1
+        data = entry if isinstance(entry, dict) else {"_": entry}
+        leaks += checker.find_leaks(data, detector, number)
     kinds = Counter(str(leak.kind) for leak in leaks)
     detail = ", ".join(f"{kind}: {n}" for kind, n in sorted(kinds.items()))
     value = f"{len(leaks)} en {lines} solicitudes" + (f" ({detail})" if detail else "")
@@ -492,7 +506,7 @@ def measure(
         evaluated_indicator(calls, entries),
         approvals_indicator(entries),
         unauthorized_indicator(entries, policy),
-        leaks_indicator(log),
+        leaks_indicator(log, since),
         integrity_indicator(db),
         tamper_indicator(db),
     ]

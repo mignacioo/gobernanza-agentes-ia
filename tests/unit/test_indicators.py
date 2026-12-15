@@ -97,6 +97,21 @@ def test_model_calls_since_skips_older_requests(tmp_path: Path, indicators: Modu
     assert indicators.model_calls(log, since) == []
 
 
+def test_leaks_since_ignores_older_requests(tmp_path: Path, indicators: ModuleType) -> None:
+    """Con ``--desde``, una fuga de una sesión anterior no cuenta: se mide lo mismo que en la
+    traza (un registro con sesiones previas a la #46 sí tiene datos en claro)."""
+    old = json.dumps(
+        {"timestamp": "2026-12-01T00:00:00+00:00", "contents": [user("ana@ejemplo.cl")]}
+    )
+    new = json.dumps({"timestamp": "2026-12-14T12:00:00+00:00", "contents": [user("hola")]})
+    log = tmp_path / "log.jsonl"
+    log.write_text(old + "\n" + new + "\n", encoding="utf-8")
+    assert not indicators.leaks_indicator(log).ok
+    since = indicators.parse_moment("2026-12-14")
+    measured = indicators.leaks_indicator(log, since)
+    assert measured.ok and measured.value == "0 en 1 solicitudes"
+
+
 # --- Traza ----------------------------------------------------------------------------------
 
 
