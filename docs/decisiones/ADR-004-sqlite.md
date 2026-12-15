@@ -32,7 +32,7 @@ fuente única de verdad y el gateway solo guarda referencias (por ejemplo, `acco
    |---|---|---|
    | `approvals` | Solicitudes de aprobación | `status` con `CHECK` (pendiente, aprobada, rechazada, expirada, ejecutada, fallida); argumentos enmascarados en JSON |
    | `audit_log` | Registro de decisiones | Solo inserción (*triggers* rechazan `UPDATE` y `DELETE`); `prev_hash` y `hash` SHA-256, `hash` único; `solicitud_id` referencia a `approvals` |
-   | `vault` | Token → valor real cifrado | `valor_cifrado` con Fernet; sin relación con las otras tablas |
+   | `vault` | Token → valor real cifrado | `ciphertext` con Fernet; `token` y `digest` (HMAC) únicos; sin relación con las otras tablas |
 
 2. **Concurrencia:** modo **WAL** y transacción exclusiva para cada inserción en la auditoría,
    de modo que dos entradas nunca comparten el mismo `prev_hash`.

@@ -108,7 +108,7 @@ repositorio, se indica su archivo.
 | DB-01 | T | **Alteración del registro de auditoría** con `UPDATE` o `DELETE` | *Triggers* que rechazan `UPDATE` y `DELETE` en `audit_log` ([ADR-004](decisiones/ADR-004-sqlite.md)) | RS-AUD-01 | #47 | PS-02 |
 | DB-02 | T | Alteración que elude los *triggers* (editar el archivo directamente) | Cadena SHA-256 (`prev_hash`, `hash`): la verificación señala la primera entrada alterada | RS-AUD-01 | #47, #49 | PU-03 |
 | DB-03 | R | Un ejecutivo niega haber originado una acción | `solicitado_por` sale del token autenticado y entra en el cálculo del hash | RS-AUD-01 | #47 | Prueba unitaria de #47 |
-| DB-04 | I | Lectura de la bóveda con los valores reales | Valores cifrados con Fernet; `VAULT_KEY` solo en `.env`, respaldada por separado | RS-DAT-01, RS-SEC-01 | #45 | Prueba de #45: la columna `valor_cifrado` no contiene el valor en claro |
+| DB-04 | I | Lectura de la bóveda con los valores reales | Valores cifrados con Fernet; `VAULT_KEY` solo en `.env`, respaldada por separado | RS-DAT-01, RS-SEC-01 | #45 ✅ | `unit/test_vault.py::test_database_has_no_sensitive_values_in_clear`: ni las columnas ni el archivo tienen el valor en claro |
 | DB-05 | I | La traza o los logs guardan datos personales en claro | Argumentos enmascarados en `approvals` y `audit_log` (RS-AUD-02) | RS-AUD-02 | #46, #47 | Búsqueda de patrones de RUT, correo y teléfono en la traza (PS-03) |
 | DB-06 | D | Borrado completo del archivo o escrituras concurrentes que rompen la cadena | Modo WAL y transacción exclusiva por inserción; la pérdida total se acepta como riesgo del prototipo | RS-AUD-01 | #47 | Prueba de inserciones concurrentes en #47 |
 

@@ -179,7 +179,7 @@ tienen valor por defecto están comentadas: descoméntalas solo para cambiarlas.
 | `GATEWAY_DOWNSTREAM_TIMEOUT` | No | Segundos para arrancar un servidor MCP y para cada invocación (30) |
 | `GATEWAY_DB_PATH`, `GATEWAY_APPROVAL_TTL_HOURS` | No | Base de la cola de aprobaciones (`data/gateway.db`) y horas antes de que una solicitud expire (24) |
 | `AGENT_GATEWAY_URL`, `AGENT_MAX_TOOL_ITERATIONS`, `AGENT_GATEWAY_TIMEOUT` | No | URL del gateway para el agente, rondas de herramientas por mensaje (5) y espera por solicitud (60 s) |
-| `VAULT_KEY` | Pendiente | Clave de la bóveda de tokens; aún no se usa (**#45**) |
+| `VAULT_KEY` | Pendiente | Clave Fernet de la bóveda de tokens (#45); el gateway la usará al enmascarar (**#46**) |
 | `PANEL_SECRET_KEY` | Pendiente | Firma de la cookie del panel; aún no se usa (**#50**) |
 
 > Nunca pegues los valores de `.env` en issues, PR, chats ni capturas. Si una key se expone,

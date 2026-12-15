@@ -141,7 +141,7 @@ Resumen por historia; el detalle de cada criterio está en las tablas anteriores
 | PF-03 | Pedir la validación de una factura | HU04 | `integration/test_invoicing_server_integration.py::test_agent_cannot_validate_invoice_by_itself`; `unit/test_approval_flow.py::test_high_risk_creates_pending_request_without_executing` | ✅ |
 | PF-04 | Rechazar la solicitud con motivo | HU04 | `integration/test_approval_flow_integration.py::test_rejected_validation_keeps_draft`; `unit/test_approval_flow.py::test_reject_does_not_execute` | ✅ (rechazo en la traza → #47) |
 | PU-01 | Evaluar una herramienta sin política | HU06 | `unit/test_policy.py::test_evaluate`, `::test_empty_file_denies_everything` | ✅ |
-| PU-02 | Enmascarar un texto con RUT y correo | HU08 | — | ⏳ #44 (`unit/test_detectors.py`), #45 (`unit/test_vault.py`) |
+| PU-02 | Enmascarar un texto con RUT y correo | HU08 | `unit/test_detectors.py` (#44), `unit/test_vault.py::test_unmask_of_mask_returns_the_original` (#45) | ✅ |
 | PU-03 | Alterar una entrada y verificar la cadena | HU10 | — | ⏳ #49 |
 | PI-01 | Herramienta no incluida en `mcp_servers.yaml` | HU05 | `unit/test_tool_registration.py::test_tool_not_in_config_is_not_available`, `unit/test_gateway_proxy.py::test_undeclared_tool_offered_by_server_is_ignored` | ✅ (con servidores de ejemplo; no requiere Odoo) |
 | PI-02 | Aprobar y ejecutar tras cambiar la factura en Odoo | HU04 | `integration/test_approval_flow_integration.py::test_changed_invoice_is_not_posted` | ✅ (#86; no cubre cambios que mantienen el total, ver GW-03) |
