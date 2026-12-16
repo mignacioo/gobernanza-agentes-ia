@@ -48,5 +48,8 @@ def connect(path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     # WAL permite leer mientras otro proceso (el CLI de supervisores) escribe.
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 5000")
+    # SQLite no aplica las claves foráneas por defecto: se activan en cada conexión, fuera de
+    # una transacción (el modo autocommit lo garantiza). Ej.: audit_log.approval_id (#107).
+    conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
     return conn
