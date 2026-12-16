@@ -327,6 +327,34 @@ Al cerrar #56 la cuota gratuita de Gemini seguía agotada (429). Quedan como pro
    (revisar la bandeja, aprobar una solicitud, rechazar con motivo, consultar la traza y
    verificar la integridad) y el cuestionario SUS.
 
+### 6.3 Pruebas de carga de la base del gateway (#109)
+
+Escenarios BD-01 a BD-06 del informe (sección 5.2.4), medidos con `scripts/medir_carga_bd.py`
+sobre una base temporal con el esquema y las funciones de la aplicación y 1.000 entradas
+ficticias (tres agentes, tres herramientas, permitidas y bloqueadas, y 100 solicitudes de
+riesgo alto con su entrada). Cada consulta se repite 200 veces. `data/gateway.db` no se abre.
+
+```bash
+uv run python scripts/medir_carga_bd.py
+uv run python scripts/medir_carga_bd.py --entradas 5000 --repeticiones 100
+```
+
+| ID | Escenario | Resultado (2026-12-15) |
+|---|---|---|
+| BD-01 | Solicitudes pendientes (100 filas) | Mediana 0,58 ms; p95 0,58 ms |
+| BD-02 | Historial de una solicitud (`approvals LEFT JOIN audit_log`) | Mediana 0,05 ms; p95 0,05 ms |
+| BD-03 | Insertar 1.000 entradas | 0,11 s en total (0,09 ms por entrada); cadena íntegra, 1.000 de 1.000 |
+| BD-04 | 4 escritores (200 inserciones) y 4 lectores simultáneos | 0,11 s, 0 errores; cadena íntegra, 1.200 de 1.200 |
+| BD-05 | Verificar la cadena y alterar una entrada en una copia sin *triggers* | Verificación en 6,3 ms; alteración de la entrada 500 señalada en la 500 |
+| BD-06 | Traza con los filtros del panel (página de 100) | Mediana entre 0,52 y 0,59 ms según el filtro |
+
+Las cifras dependen del equipo (MacBook con Apple Silicon, SQLite 3.53). El script termina con
+0 si la cadena queda íntegra, la alteración se detecta en la entrada exacta y la concurrencia no
+produce errores; `unit/test_carga_bd.py` lo ejecuta con un volumen reducido. Según
+`EXPLAIN QUERY PLAN`, la traza filtrada y el historial recorren `audit_log` completa (los filtros
+opcionales `(:p IS NULL OR columna = :p)` impiden elegir un índice); con este volumen no afecta
+el tiempo de respuesta.
+
 ## 7. Resultados de ejecución
 
 | Fecha | Commit | Conjunto | Resultado |
