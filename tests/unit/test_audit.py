@@ -222,6 +222,16 @@ def test_existing_database_keeps_its_approvals(tmp_path: Path) -> None:
     assert [entry.approval_id for entry in AuditLog(conn).entries()] == [approval.id]
 
 
+def test_entry_with_unknown_approval_is_rejected(audit: AuditLog) -> None:
+    """BD-S01 (#107): la clave foránea se aplica; no se referencia una solicitud inexistente."""
+    assert audit.conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        audit.append(event(approval_id="no-existe"))
+    assert audit.entries() == []
+    assert audit.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_sensitive_data_is_redacted_before_it_is_stored(audit: AuditLog) -> None:
     """RS-AUD-02: los datos sensibles se reemplazan por su tipo (por campo y por patrón)."""
     entry = audit.append(
